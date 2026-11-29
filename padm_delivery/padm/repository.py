@@ -1941,7 +1941,89 @@ def save_selections(session, campaign_id, segment_id, changes, actions, reason):
                     "r": reason,
                 },
             )
-        return call_proc(session, "SP_PADM_SAVE_SELECTION_SET", [campaign_id, segment_id, reason])
+    return _save_selection_set(session, campaign_id, segment_id, reason)
+
+
+def _save_selection_set(session, campaign_id, segment_id, reason):
+    """Direct SQL -- previously SP_PADM_SAVE_SELECTION_SET (still in sql/procedures.sql for
+    reference, no longer called). Snapshots DM_PADM_SELECTION_WORKING's dirty cells into a new
+    immutable DM_PADM_SELECTION_SET/SELECTION_SET_CELL version, backfills the SELECTION_EVENT rows
+    save_selections() just logged (SELECTION_SET_ID was left NULL at insert time) with the new set
+    id, and clears IS_DIRTY. Runs as its own transaction, same as the original two-call structure
+    (save_selections()'s own cell-update transaction commits first)."""
+    rows = session.sql(f"SELECT STATUS FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
+                        params=[campaign_id]).collect()
+    if not rows:
+        raise ProcedureError("Campaign was not found.")
+    if rows[0][0] == "APPROVED":
+        raise ProcedureError("Approved -- read only.")
+    if not reason or not reason.strip():
+        raise ProcedureError("Change Reason is required.")
+    reason = reason.strip()
+
+    changed_cells = session.sql(
+        f"SELECT COUNT(*) FROM {SCHEMA}.DM_PADM_SELECTION_WORKING WHERE CAMPAIGN_ID = ? AND SEGMENT_ID = ? AND IS_DIRTY = TRUE",
+        params=[campaign_id, segment_id],
+    ).collect()[0][0]
+    if changed_cells == 0:
+        raise ProcedureError("No unsaved selection changes for this segment.")
+
+    next_version = session.sql(
+        f"SELECT COALESCE(MAX(VERSION_NUMBER), 0) + 1 FROM {SCHEMA}.DM_PADM_SELECTION_SET "
+        f"WHERE CAMPAIGN_ID = ? AND SEGMENT_ID = ?", params=[campaign_id, segment_id],
+    ).collect()[0][0]
+    set_id = str(uuid.uuid4())
+    binds = {"campaign_id": campaign_id, "segment_id": segment_id, "set_id": set_id,
+             "next_version": next_version, "reason": reason}
+
+    with transaction(session):
+        exec_sql(
+            session,
+            f"UPDATE {SCHEMA}.DM_PADM_SELECTION_SET SET IS_CURRENT = FALSE "
+            f"WHERE CAMPAIGN_ID = %(campaign_id)s AND SEGMENT_ID = %(segment_id)s AND IS_CURRENT = TRUE",
+            binds,
+        )
+        exec_sql(
+            session,
+            f"""
+            INSERT INTO {SCHEMA}.DM_PADM_SELECTION_SET
+                (SELECTION_SET_ID, CAMPAIGN_ID, SEGMENT_ID, VERSION_NUMBER, STATUS, IS_CURRENT, IS_FINAL, CHANGE_REASON)
+            SELECT %(set_id)s, %(campaign_id)s, %(segment_id)s, %(next_version)s, 'SAVED', TRUE, FALSE, %(reason)s
+            """,
+            binds,
+        )
+        exec_sql(
+            session,
+            f"""
+            INSERT INTO {SCHEMA}.DM_PADM_SELECTION_SET_CELL
+                (SELECTION_SET_ID, RESPONSE_MODEL_TIER, TIMES_MAILED_BUCKET, SELECTION_PERCENTAGE)
+            SELECT %(set_id)s, RESPONSE_MODEL_TIER, TIMES_MAILED_BUCKET, SELECTION_PERCENTAGE
+            FROM {SCHEMA}.DM_PADM_SELECTION_WORKING WHERE CAMPAIGN_ID = %(campaign_id)s AND SEGMENT_ID = %(segment_id)s
+            """,
+            binds,
+        )
+        exec_sql(
+            session,
+            f"UPDATE {SCHEMA}.DM_PADM_SELECTION_EVENT SET SELECTION_SET_ID = %(set_id)s "
+            f"WHERE CAMPAIGN_ID = %(campaign_id)s AND SEGMENT_ID = %(segment_id)s AND SELECTION_SET_ID IS NULL",
+            binds,
+        )
+        exec_sql(
+            session,
+            f"""
+            INSERT INTO {SCHEMA}.DM_PADM_SELECTION_EVENT
+                (SELECTION_EVENT_ID, CAMPAIGN_ID, SEGMENT_ID, SELECTION_SET_ID, ACTION_TYPE, CHANGED_CELL_COUNT, CHANGE_REASON)
+            SELECT UUID_STRING(), %(campaign_id)s, %(segment_id)s, %(set_id)s, 'SAVE', %(changed_cells)s, %(reason)s
+            """,
+            {**binds, "changed_cells": changed_cells},
+        )
+        exec_sql(
+            session,
+            f"UPDATE {SCHEMA}.DM_PADM_SELECTION_WORKING SET IS_DIRTY = FALSE, ROW_VERSION = ROW_VERSION + 1 "
+            f"WHERE CAMPAIGN_ID = %(campaign_id)s AND SEGMENT_ID = %(segment_id)s",
+            binds,
+        )
+    return f"Selection set version {next_version} saved ({changed_cells} cells)."
 
 
 def segment_calculation(session, campaign_id, segment_id):
@@ -2001,6 +2083,58 @@ def load_cde_version(session, campaign_id, segment_id, raw_bytes, file_name, sco
             """,
             [batch_id, campaign_id, segment_id, score_band, *[v for row in values for v in row]],
         )
-    message = call_proc(session, "SP_PADM_ACTIVATE_CDE_VERSION", [batch_id, reason])
+    message = _activate_cde_version(session, batch_id, reason)
     seeded = ensure_working_grid(session, campaign_id, segment_id)
     return message, seeded
+
+
+def _activate_cde_version(session, cde_load_batch_id, reason):
+    """Direct SQL -- previously SP_PADM_ACTIVATE_CDE_VERSION (still in sql/procedures.sql for
+    reference, no longer called). Marks one CDE batch IS_CURRENT (ACTIVE_FLAG) for its campaign +
+    segment, retiring whichever batch was active before. Runs as its own transaction, same as the
+    original two-call structure (load_cde_version()'s own insert transaction commits first)."""
+    rows = session.sql(
+        f"SELECT CAMPAIGN_ID, SEGMENT_ID, VALIDATION_STATUS FROM {SCHEMA}.DM_PADM_CDE_LOAD_BATCH "
+        f"WHERE CDE_LOAD_BATCH_ID = ?", params=[cde_load_batch_id],
+    ).collect()
+    if not rows or rows[0][0] is None or rows[0][1] is None:
+        raise ProcedureError("CDE load batch was not found.")
+    campaign_id, segment_id, validation_status = rows[0][0], rows[0][1], rows[0][2]
+
+    status_rows = session.sql(f"SELECT STATUS FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
+                               params=[campaign_id]).collect()
+    if status_rows and status_rows[0][0] == "APPROVED":
+        raise ProcedureError("Approved -- read only.")
+    if validation_status != "VALID":
+        raise ProcedureError("Only a validated CDE version can be activated.")
+    if not reason or not reason.strip():
+        raise ProcedureError("Change Reason is required.")
+    reason = reason.strip()
+
+    binds = {"campaign_id": campaign_id, "segment_id": segment_id, "batch_id": cde_load_batch_id, "reason": reason}
+
+    previously_active = session.sql(
+        f"SELECT CDE_LOAD_BATCH_ID, VERSION_NUMBER FROM {SCHEMA}.DM_PADM_CDE_LOAD_BATCH "
+        f"WHERE CAMPAIGN_ID = ? AND SEGMENT_ID = ? AND ACTIVE_FLAG = TRUE",
+        params=[campaign_id, segment_id],
+    ).collect()
+    before = previously_active[0].as_dict() if previously_active else None
+
+    with transaction(session):
+        _change_event(
+            session, campaign_id, "CDE_LOAD_BATCH", cde_load_batch_id, "VERSION_ACTIVATED",
+            before, {"SEGMENT_ID": segment_id, "CDE_LOAD_BATCH_ID": cde_load_batch_id}, reason,
+        )
+        exec_sql(
+            session,
+            f"UPDATE {SCHEMA}.DM_PADM_CDE_LOAD_BATCH SET ACTIVE_FLAG = FALSE "
+            f"WHERE CAMPAIGN_ID = %(campaign_id)s AND SEGMENT_ID = %(segment_id)s AND ACTIVE_FLAG = TRUE",
+            binds,
+        )
+        exec_sql(
+            session,
+            f"UPDATE {SCHEMA}.DM_PADM_CDE_LOAD_BATCH SET ACTIVE_FLAG = TRUE, ACTIVATED_BY = CURRENT_USER(), "
+            f"ACTIVATED_TS = CURRENT_TIMESTAMP() WHERE CDE_LOAD_BATCH_ID = %(batch_id)s",
+            binds,
+        )
+    return "CDE version activated."
