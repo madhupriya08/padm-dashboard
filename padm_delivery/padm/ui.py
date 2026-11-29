@@ -431,7 +431,7 @@ SIGNATURE_COLUMNS = [
     ("QUANTITY", "Quantity", "localized", False),
     ("NBR", "NBR", "percent", True),
     ("BOARDS", "Boards", "%.1f", True),
-    ("CPP", "CPP", "dollar4", True),
+    ("CPP", "CPP", "dollar4", False),
     ("MARKETING_EXPENSE", "Marketing Expense", "dollar", True),
     ("UNWIND_RATE", "Unwind Rate", "percent", True),
     ("PRE_UNWIND_CPA", "Pre-Unwind CPA", "dollar", True),

@@ -256,7 +256,10 @@ SELECT
     SUM(C.SELECTED_QUANTITY)                                                     AS QUANTITY,
     SUM(C.SELECTED_QUANTITY * C.SELECTED_NRR) / NULLIF(SUM(C.SELECTED_QUANTITY), 0) AS NBR,
     SUM(C.BOOKED_PRE_UNWIND_SELECTED)                                            AS BOARDS,
-    SUM(C.SELECTED_QUANTITY * C.EFFECTIVE_CPP) / NULLIF(SUM(C.SELECTED_QUANTITY), 0) AS CPP,
+    -- CPP is a manual input on Signature Page (per the sign-off proposal), not a derived value --
+    -- MAX(SA.CPP_OVERRIDE) wins when set; otherwise falls back to the calculation engine's CPP.
+    COALESCE(MAX(SA.CPP_OVERRIDE),
+             SUM(C.SELECTED_QUANTITY * C.EFFECTIVE_CPP) / NULLIF(SUM(C.SELECTED_QUANTITY), 0))     AS CPP,
     COALESCE(MAX(SA.UNIT_COST_OVERRIDE), MAX(CAS.UNIT_COST))                     AS UNIT_COST,
     SUM(C.MARKETING_COST_SELECTED)                                               AS MARKETING_EXPENSE,
     SUM(C.EXPECTED_UNWINDS_SELECTED) / NULLIF(SUM(C.BOOKED_PRE_UNWIND_SELECTED), 0) AS UNWIND_RATE,

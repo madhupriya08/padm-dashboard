@@ -1064,6 +1064,63 @@ def save_segment_assumption(session, campaign_id, segment_id, values, expected_v
     )
 
 
+_SEGMENT_OVERRIDE_FIELDS = [
+    "CPP_OVERRIDE", "UNIT_COST_OVERRIDE", "NBR_OVERRIDE", "UNWIND_RATE_OVERRIDE",
+    "RATE_ADJUSTMENT_OVERRIDE", "SEASONALITY_REDUCTION_OVERRIDE", "UNWIND_RATE_ADJUSTMENT_OVERRIDE",
+]
+
+
+def save_segment_cpp_override(session, campaign_id, segment_id, cpp_value, reason):
+    """CPP manual-input on Signature Page (per the sign-off proposal -- CPP is entered there, not
+    derived). Direct SQL, not SP_PADM_SAVE_SEGMENT_ASSUMPTION -- same versioning, but touches only
+    CPP_OVERRIDE and carries every other override field forward unchanged, since Segment Viewer
+    (where those are set) is a separate, later page."""
+    _assert_editable(session, campaign_id)
+    if not reason or not reason.strip():
+        raise ProcedureError("Change Reason is required.")
+    if cpp_value is not None and cpp_value < 0:
+        raise ProcedureError("CPP must be >= 0.")
+
+    current = segment_assumption_current(session, campaign_id, segment_id)
+    current_row = current.iloc[0].to_dict() if not current.empty else {}
+    next_version = int(current_row.get("VERSION_NUMBER") or 0) + 1
+    carried = {f: current_row.get(f) for f in _SEGMENT_OVERRIDE_FIELDS}
+    carried["CPP_OVERRIDE"] = cpp_value
+    binds = {"campaign_id": campaign_id, "segment_id": segment_id, "next_version": next_version,
+             "reason": reason.strip(), **{f.lower(): carried[f] for f in _SEGMENT_OVERRIDE_FIELDS}}
+
+    with transaction(session):
+        _change_event(session, campaign_id, "SEGMENT_ASSUMPTION", segment_id, "CPP_OVERRIDE_SAVED",
+                      {"CPP_OVERRIDE": current_row.get("CPP_OVERRIDE")}, {"CPP_OVERRIDE": cpp_value}, reason)
+        exec_sql(
+            session,
+            f"""
+            INSERT INTO {SCHEMA}.DM_PADM_SEGMENT_ASSUMPTION_VERSION
+                (SEGMENT_ASSUMPTION_VERSION_ID, CAMPAIGN_ID, SEGMENT_ID, VERSION_NUMBER,
+                 CPP_OVERRIDE, UNIT_COST_OVERRIDE, NBR_OVERRIDE, UNWIND_RATE_OVERRIDE,
+                 RATE_ADJUSTMENT_OVERRIDE, SEASONALITY_REDUCTION_OVERRIDE, UNWIND_RATE_ADJUSTMENT_OVERRIDE,
+                 IS_CURRENT, CHANGE_REASON, ROW_VERSION, UPDATED_BY, UPDATED_TS)
+            SELECT UUID_STRING(), %(campaign_id)s, %(segment_id)s, %(next_version)s,
+                   %(cpp_override)s, %(unit_cost_override)s, %(nbr_override)s, %(unwind_rate_override)s,
+                   %(rate_adjustment_override)s, %(seasonality_reduction_override)s, %(unwind_rate_adjustment_override)s,
+                   FALSE, %(reason)s, %(next_version)s, CURRENT_USER(), CURRENT_TIMESTAMP()
+            """,
+            binds,
+        )
+        exec_sql(
+            session,
+            f"""
+            UPDATE {SCHEMA}.DM_PADM_SEGMENT_ASSUMPTION_VERSION
+               SET IS_CURRENT = (VERSION_NUMBER = %(next_version)s),
+                   EFFECTIVE_TO_TS = IFF(VERSION_NUMBER = %(next_version)s, NULL, CURRENT_TIMESTAMP())
+             WHERE CAMPAIGN_ID = %(campaign_id)s AND SEGMENT_ID = %(segment_id)s
+               AND (IS_CURRENT = TRUE OR VERSION_NUMBER = %(next_version)s)
+            """,
+            binds,
+        )
+    return f"CPP saved (version {next_version})."
+
+
 # ===========================================================================
 # Segments (Tab 3)
 # ===========================================================================
