@@ -26,12 +26,16 @@ def _assert_editable(session, campaign_id):
 
 
 def _change_event(session, campaign_id, entity_type, entity_id, change_type, before, after, reason):
+    # CHANGED_BY/CHANGED_AT set explicitly -- relying on a table default for these left them blank
+    # on the Campaign and Pre Signature Page audit expanders.
     exec_sql(
         session,
         f"""
         INSERT INTO {SCHEMA}.DM_PADM_CHANGE_EVENT
-            (CHANGE_EVENT_ID, CAMPAIGN_ID, ENTITY_TYPE, ENTITY_ID, CHANGE_TYPE, BEFORE_VALUE, AFTER_VALUE, CHANGE_REASON)
-        SELECT UUID_STRING(), %(c)s, %(et)s, %(eid)s, %(ct)s, PARSE_JSON(%(b)s), PARSE_JSON(%(a)s), %(r)s
+            (CHANGE_EVENT_ID, CAMPAIGN_ID, ENTITY_TYPE, ENTITY_ID, CHANGE_TYPE, BEFORE_VALUE, AFTER_VALUE,
+             CHANGE_REASON, CHANGED_BY, CHANGED_AT)
+        SELECT UUID_STRING(), %(c)s, %(et)s, %(eid)s, %(ct)s, PARSE_JSON(%(b)s), PARSE_JSON(%(a)s), %(r)s,
+               CURRENT_USER(), CURRENT_TIMESTAMP()
         """,
         {"c": campaign_id, "et": entity_type, "eid": str(entity_id), "ct": change_type,
          "b": json.dumps(before, default=str) if before is not None else None,

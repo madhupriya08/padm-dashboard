@@ -18,7 +18,7 @@ def _picker():
     c1, c2 = st.columns(2)
     month = c1.selectbox("Campaign Month", range(1, 13), index=today.month - 1,
                           format_func=lambda m: MONTHS[m - 1], key="cc_month")
-    year = c2.selectbox("Campaign Year", range(today.year, today.year + 4), key="cc_year")
+    year = c2.selectbox("Campaign Year", range(today.year, today.year + 5), key="cc_year")
     return dt.date(year, month, 1)
 
 
