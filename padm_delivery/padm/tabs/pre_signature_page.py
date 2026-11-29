@@ -1,9 +1,10 @@
 """Pre Signature Page: live ACM offer data in Matrix Creation Tool column order, plus 3 tracking
 fields -- Volume, Quantity, Owner/Approver -- carried forward from the previous campaign until
-saved here. Shows Main and Remail together for the same month (a "Campaign" column tells rows
-apart); saving routes each offer back to its own campaign, skipping one that's APPROVED. Quantity
-is one combined field: a value ending in "%" is a percentage of that row's Volume, otherwise a flat
-amount -- whichever isn't typed is derived from the other where possible."""
+saved here. Main and Remail for the same month are two separate, color-coded tables (not combined
+into one); one Change Reason and Save covers both. Saving routes each offer back to its own
+campaign, skipping one that's APPROVED. Quantity is one combined field: a value ending in "%" is a
+percentage of that row's Volume, otherwise a flat amount -- whichever isn't typed is derived from
+the other where possible."""
 
 import datetime as dt
 
@@ -19,7 +20,6 @@ NEW_COLUMNS = ["TOTAL_AVAILABLE_VOLUME", "QUANTITY_PERCENTAGE", "QUANTITY_UNITS"
 VOL_LABEL = "Volume"
 QTY_LABEL = "Quantity"
 OWNER_LABEL = "Owner/Approver"
-CAMPAIGN_LABEL = "Campaign"
 OVER_ALLOCATED_TOLERANCE = 1e-6
 
 
@@ -94,7 +94,6 @@ def render(session):
     campaigns = [_campaign_dict(found.iloc[i]) for i in range(len(found))]
     campaign = campaigns[0]  # Main sorts first when both exist (campaigns_for_month's ORDER BY)
     campaign_ids = [c["id"] for c in campaigns]
-    campaign_type_by_id = {c["id"]: "Main" if c["type"] == "MAIN" else "Remail" for c in campaigns}
     locked = all(c["locked"] for c in campaigns)
 
     if len(campaigns) == 2:
@@ -170,7 +169,6 @@ def render(session):
         return None
 
     frame = pd.DataFrame(index=rows.index)
-    frame[CAMPAIGN_LABEL] = [campaign_type_by_id.get(rows.loc[i, "CAMPAIGN_ID"], "") for i in rows.index]
     for source, label in ui.MATRIX_COLUMNS:
         frame[label] = _matrix_source(source)
     # Matrix segment color as an emoji square, since the editable grid can't show real cell colors.
@@ -188,78 +186,92 @@ def render(session):
     st.subheader("Offers")
     reason = ui.reason_input(f"psp_reason_{campaign['id']}", disabled=locked)
     editable_cols = {VOL_LABEL, QTY_LABEL, OWNER_LABEL}
-    edited = st.data_editor(
-        frame, hide_index=True, use_container_width=True,
-        disabled=[c for c in frame.columns if c not in editable_cols],
-        column_config={
-            VOL_LABEL: st.column_config.TextColumn(
-                VOL_LABEL, help="K/MM shorthand accepted (160k, 2.7mm, 165,000)."),
-            QTY_LABEL: st.column_config.TextColumn(
-                QTY_LABEL, help="A value ending in % for a percentage of this row's Volume (e.g. 45%), "
-                "or a plain number/K/MM for a flat amount (e.g. 160k)."),
-            OWNER_LABEL: st.column_config.TextColumn(OWNER_LABEL),
-        },
-        key=f"psp_editor_{campaign['id']}",
-    )
+    column_config = {
+        VOL_LABEL: st.column_config.TextColumn(
+            VOL_LABEL, help="K/MM shorthand accepted (160k, 2.7mm, 165,000)."),
+        QTY_LABEL: st.column_config.TextColumn(
+            QTY_LABEL, help="A value ending in % for a percentage of this row's Volume (e.g. 45%), "
+            "or a plain number/K/MM for a flat amount (e.g. 160k)."),
+        OWNER_LABEL: st.column_config.TextColumn(OWNER_LABEL),
+    }
 
-    final_pct, final_units = pd.Series(index=rows.index, dtype=object), pd.Series(index=rows.index, dtype=object)
-    over_allocated_errors = []
-    for i in rows.index:
-        volume = ui.num(edited.loc[i, VOL_LABEL])
-        qty_text = _text(edited.loc[i, QTY_LABEL])
-        if qty_text == "":
+    payload = []
+    for c in campaigns:
+        type_label = "Main" if c["type"] == "MAIN" else "Remail"
+        mask = (rows["CAMPAIGN_ID"] == c["id"]).to_numpy()
+        type_rows = rows.loc[mask].reset_index(drop=True)
+        type_frame = frame.loc[mask].reset_index(drop=True)
+
+        st.markdown(ui.type_section_header(c["type"], f"{type_label} -- {c['name']} ({c['status']})"),
+                    unsafe_allow_html=True)
+        if type_rows.empty:
+            st.caption("No offers.")
             continue
-        is_percent = "%" in qty_text
-        pct = ui.parse_percent(qty_text) if is_percent else None
-        units = None if is_percent else ui.parse_volume(qty_text)
-        if pct is None and units is None:
-            continue  # free text -- doesn't consume any of the row's volume, left as typed
-        if pct is not None:
-            final_pct.loc[i] = ui.format_percent(pct)
-            if volume is not None:
-                row_units = volume * pct / 100
-                final_units.loc[i] = ui.format_volume(row_units)
-        else:
-            final_units.loc[i] = ui.format_volume(units)
-            if volume:
-                final_pct.loc[i] = ui.format_percent(units / volume * 100)
-        row_units = ui.parse_volume(final_units.loc[i]) if pd.notna(final_units.loc[i]) else None
-        if volume is not None and row_units is not None and row_units - volume > OVER_ALLOCATED_TOLERANCE:
-            code = rows.loc[i, "OFFER_RESERVATION_CODE"] if "OFFER_RESERVATION_CODE" in rows.columns else i
-            over_units = ui.format_volume(row_units - volume)
-            over_allocated_errors.append(
-                f"**{code}**: Quantity exceeds this row's Volume by {over_units} units.")
 
-    if over_allocated_errors:
-        st.error("\n\n".join(over_allocated_errors))
-
-    title = f"PADM Pre Signature Page -- {campaign['name']}"
-    subtitle = "Main + Remail combined, as currently shown (includes any unsaved edits)."
-    base = f"padm_pre_signature_page_{campaign['reporting_month']}"
-    try:
-        st.download_button(
-            "Export to Excel", exports.to_excel(edited, title, subtitle), f"{base}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            icon=":material/table_view:", key=f"psp_export_{campaign['id']}",
+        edited = st.data_editor(
+            type_frame, hide_index=True, use_container_width=True,
+            disabled=[col for col in type_frame.columns if col not in editable_cols],
+            column_config=column_config, key=f"psp_editor_{c['id']}",
         )
-    except ImportError:
-        st.caption("Excel export needs the openpyxl package.")
+
+        final_pct = pd.Series(index=type_rows.index, dtype=object)
+        final_units = pd.Series(index=type_rows.index, dtype=object)
+        over_allocated_errors = []
+        for i in type_rows.index:
+            volume = ui.num(edited.loc[i, VOL_LABEL])
+            qty_text = _text(edited.loc[i, QTY_LABEL])
+            if qty_text == "":
+                continue
+            is_percent = "%" in qty_text
+            pct = ui.parse_percent(qty_text) if is_percent else None
+            units = None if is_percent else ui.parse_volume(qty_text)
+            if pct is None and units is None:
+                continue  # free text -- doesn't consume any of the row's volume, left as typed
+            if pct is not None:
+                final_pct.loc[i] = ui.format_percent(pct)
+                if volume is not None:
+                    row_units = volume * pct / 100
+                    final_units.loc[i] = ui.format_volume(row_units)
+            else:
+                final_units.loc[i] = ui.format_volume(units)
+                if volume:
+                    final_pct.loc[i] = ui.format_percent(units / volume * 100)
+            row_units = ui.parse_volume(final_units.loc[i]) if pd.notna(final_units.loc[i]) else None
+            if volume is not None and row_units is not None and row_units - volume > OVER_ALLOCATED_TOLERANCE:
+                code = type_rows.loc[i, "OFFER_RESERVATION_CODE"] if "OFFER_RESERVATION_CODE" in type_rows.columns else i
+                over_units = ui.format_volume(row_units - volume)
+                over_allocated_errors.append(
+                    f"**{code}**: Quantity exceeds this row's Volume by {over_units} units.")
+
+        if over_allocated_errors:
+            st.error("\n\n".join(over_allocated_errors))
+
+        title = f"PADM Pre Signature Page -- {c['name']}"
+        subtitle = f"{type_label}, as currently shown (includes any unsaved edits)."
+        base = f"padm_pre_signature_page_{c['reporting_month']}_{c['type']}"
+        try:
+            st.download_button(
+                "Export to Excel", exports.to_excel(edited, title, subtitle), f"{base}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                icon=":material/table_view:", key=f"psp_export_{c['id']}",
+            )
+        except ImportError:
+            st.caption("Excel export needs the openpyxl package.")
+
+        for i in type_rows.index:
+            payload.append({
+                "CAMPAIGN_ID": type_rows.loc[i, "CAMPAIGN_ID"],
+                "CAMPAIGN_OFFER_ID": type_rows.loc[i, "CAMPAIGN_OFFER_ID"],
+                "TOTAL_AVAILABLE_VOLUME": ui.num(edited.loc[i, VOL_LABEL]),
+                "QUANTITY_PERCENTAGE": final_pct.loc[i] if pd.notna(final_pct.loc[i]) else None,
+                "QUANTITY_UNITS": final_units.loc[i] if pd.notna(final_units.loc[i]) else
+                    (_text(edited.loc[i, QTY_LABEL]) or None),
+                "OWNER_APPROVER": edited.loc[i, OWNER_LABEL],
+            })
 
     if st.button("Save tracking fields", type="primary", icon=":material/save:",
                   disabled=locked, key=f"psp_save_{campaign['id']}"):
         if ui.require_reason(reason):
-            payload = [
-                {
-                    "CAMPAIGN_ID": rows.loc[i, "CAMPAIGN_ID"],
-                    "CAMPAIGN_OFFER_ID": rows.loc[i, "CAMPAIGN_OFFER_ID"],
-                    "TOTAL_AVAILABLE_VOLUME": ui.num(edited.loc[i, VOL_LABEL]),
-                    "QUANTITY_PERCENTAGE": final_pct.loc[i] if pd.notna(final_pct.loc[i]) else None,
-                    "QUANTITY_UNITS": final_units.loc[i] if pd.notna(final_units.loc[i]) else
-                        (_text(edited.loc[i, QTY_LABEL]) or None),
-                    "OWNER_APPROVER": edited.loc[i, OWNER_LABEL],
-                }
-                for i in rows.index
-            ]
             ui.run_action(SCOPE, lambda: repository.save_pre_signature_detail(
                 session, payload, reason.strip()))
 

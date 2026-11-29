@@ -15,6 +15,7 @@ from padm.formulas import pivot_grid
 
 CAMPAIGN_KEY = "campaign_id"
 TYPE_LABELS = {"MAIN": "PRIMARY (MAIN)", "REMAIL": "REMAIL"}
+TYPE_COLOR = {"MAIN": "#cce5ff", "REMAIL": "#ffe0b3"}
 STATUS_ROW_COLOR = {
     "NEW": "#e0e0e0", "DRAFT": "#cce5ff", "IN_PROGRESS": "#cce5ff",
     "PENDING_APPROVAL": "#ffe5cc", "APPROVED": "#d4edda", "REJECTED": "#f8d7da",
@@ -26,6 +27,17 @@ def status_badge(status):
     color = STATUS_ROW_COLOR.get(status, "#e0e0e0")
     return (f'<span style="background:{color}; color:#1a2b3c; padding:0.15rem 0.65rem; '
             f'border-radius:999px; font-weight:700; font-size:0.82rem; white-space:nowrap;">{status}</span>')
+
+
+def type_section_header(campaign_type, title):
+    """Colored section heading (left border + badge) for Main vs. Remail content shown side by
+    side; caller renders with unsafe_allow_html=True."""
+    color = TYPE_COLOR.get(campaign_type, "#e0e0e0")
+    label = TYPE_LABELS.get(campaign_type, campaign_type)
+    return (f'<div style="border-left: 6px solid {color}; padding: 0.3rem 0.8rem; margin: 0.6rem 0; '
+            f'background: {color}22;"><span style="background:{color}; color:#1a2b3c; '
+            f'padding:0.15rem 0.65rem; border-radius:999px; font-weight:700; font-size:0.78rem;">'
+            f'{label}</span> <b style="margin-left:0.5rem;">{title}</b></div>')
 
 
 def style_status_column(frame, status_col="STATUS"):
