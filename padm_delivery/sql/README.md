@@ -13,12 +13,13 @@ and says at the top whether it's safe to re-run or run-once only.
 | 5 | `views_campaign_offer_and_acm_source.sql` | Current campaign offer view, CDE grid, selection view, ACM campaign-candidate and offer-source views (the mandatory-filter source for Campaign Creation / Pre Signature Page). | Yes |
 | 6 | `ems_rate_table_and_segment_calculation_view.sql` | `DM_PADM_EMS_RATE_VERSION` table + the segment-level calculation view (quantity, CPA, booking cost, unwinds). | Yes |
 | 7 | `views_signature_page.sql` | Signature Page's two main views (`VW_PADM_SIGNATURE_PAGE_ALL`, `VW_PADM_SIGNATURE_PAGE_LIVE`) and the 60-day dropdown-source view. | Yes |
-| 8 | `procedures.sql` | All 8 stored procedures (activate campaign, save campaign/segment assumption, save selection set, activate CDE version, transition status, run calculation, generate Signature Page 2). | Yes |
+| 8 | `procedures.sql` | All 8 stored procedures (activate campaign, save campaign/segment assumption, save selection set, activate CDE version, transition status, run calculation, generate Signature Page 2). **Activate Campaign is no longer called by the app** -- `repository.activate_campaign()` now runs that logic directly in Python/SQL; the procedure is kept here for reference/rollback only (first of the 8 to be converted this way). | Yes |
 | 9 | `segment_source_candidate_view.sql` | `VW_PADM_SEGMENT_SOURCE_CANDIDATE`: candidate segments derived from the raw Experian/TransUnion/MAP mailfile tables. | Yes |
 | 10 | `fixes.sql` | CPP assumption-level fix; seeds `DM_PADM_SEGMENT_1` from the governed candidate pool; links every campaign to every active segment. | **No — run once** |
 | 11 | `pre_signature_detail_table.sql` | `DM_PADM_PRE_SIGNATURE_DETAIL` table (Pre Signature Page's 3 tracking fields). | Yes |
 | 12 | `dashboard_access.sql` | Seeds the people allowed to open the dashboard into `DM_PADM_DASHBOARD_ACCESS`. | **No — run once** |
 | 13 | `segment_and_assumption_history.sql` | One-time 2026 historical backfill of mailfile cells and campaign CPP assumptions. | **No — run once** |
+| 14 | `acm_update_check.sql` | Creates (and resumes) a daily Snowflake Task that checks ACM's `LAST_MODIFIED_DATE` for every activated-but-not-Approved campaign and flags `SOURCE_CHANGE_PENDING_FLAG` if new data has landed since the last check. Runs 7am America/Los_Angeles on warehouse `RISK_XS`. Optional -- only needed once, to turn the daily check on. | Yes (re-running just recreates the same task) |
 
 Superseded and removed from this folder (no longer needed): the old `deploy.sql`, `tables.sql`,
 `views.sql`, an earlier `procedures.sql` (a different, now-deleted file — not the current one

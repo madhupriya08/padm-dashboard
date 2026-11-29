@@ -115,7 +115,14 @@ def candidate_offers(session, reporting_month, campaign_type):
 
 def discover_campaign(session, reporting_month, campaign_type):
     """MERGE from VW_PADM_ACM_CAMPAIGN_CANDIDATE into DM_PADM_CAMPAIGN_1. Returns CAMPAIGN_ID or None."""
-    exec_sql(
+    before_rows = session.sql(
+        f"SELECT CAMPAIGN_ID, SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE, CAMPAIGN_DISPLAY_NAME "
+        f"FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE REPORTING_MONTH = ? AND CAMPAIGN_TYPE = ?",
+        params=[reporting_month, campaign_type],
+    ).collect()
+    before = before_rows[0].as_dict() if before_rows else None
+
+    merge_result = exec_sql(
         session,
         f"""
         MERGE INTO {SCHEMA}.DM_PADM_CAMPAIGN_1 AS T
@@ -149,7 +156,20 @@ def discover_campaign(session, reporting_month, campaign_type):
         f"SELECT CAMPAIGN_ID FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE REPORTING_MONTH = ? AND CAMPAIGN_TYPE = ?",
         params=[reporting_month, campaign_type],
     ).collect()
-    return str(rows[0][0]) if rows else None
+    if not rows:
+        return None
+    campaign_id = str(rows[0][0])
+
+    if before is not None and rows_affected(merge_result, "updated") > 0:
+        after = session.sql(
+            f"SELECT SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE, CAMPAIGN_DISPLAY_NAME "
+            f"FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
+            params=[campaign_id],
+        ).collect()[0].as_dict()
+        _change_event(session, campaign_id, "CAMPAIGN", campaign_id, "ACM_REFRESHED",
+                      {k: v for k, v in before.items() if k != "CAMPAIGN_ID"}, after,
+                      "Automatic -- ACM source data changed on refresh")
+    return campaign_id
 
 
 def existing_campaign_for_month(session, reporting_month, campaign_type):
@@ -583,8 +603,18 @@ def save_pre_signature_detail(session, rows, reason):
         if status is None or status == READ_ONLY_STATUS:
             skipped_count += len(campaign_rows)
             continue
+        offer_ids = [str(r["CAMPAIGN_OFFER_ID"]) for r in campaign_rows]
+        before_rows = session.sql(
+            f"""
+            SELECT CAMPAIGN_OFFER_ID, TOTAL_AVAILABLE_VOLUME, QUANTITY_PERCENTAGE, QUANTITY_UNITS, OWNER_APPROVER
+            FROM {SCHEMA}.DM_PADM_PRE_SIGNATURE_DETAIL
+            WHERE CAMPAIGN_ID = ? AND CAMPAIGN_OFFER_ID IN ({", ".join(["?"] * len(offer_ids))}) AND IS_CURRENT = TRUE
+            """,
+            params=[campaign_id, *offer_ids],
+        ).collect()
+        before_by_offer = {str(row["CAMPAIGN_OFFER_ID"]): row.as_dict() for row in before_rows}
+
         with transaction(session):
-            offer_ids = [str(r["CAMPAIGN_OFFER_ID"]) for r in campaign_rows]
             exec_sql(
                 session,
                 f"""
@@ -611,6 +641,12 @@ def save_pre_signature_detail(session, rows, reason):
                 """,
                 binds,
             )
+            for r in campaign_rows:
+                after = {"TOTAL_AVAILABLE_VOLUME": r["TOTAL_AVAILABLE_VOLUME"],
+                          "QUANTITY_PERCENTAGE": r["QUANTITY_PERCENTAGE"],
+                          "QUANTITY_UNITS": r["QUANTITY_UNITS"], "OWNER_APPROVER": r["OWNER_APPROVER"]}
+                _change_event(session, campaign_id, "PRE_SIGNATURE_DETAIL", r["CAMPAIGN_OFFER_ID"],
+                               "SAVED", before_by_offer.get(str(r["CAMPAIGN_OFFER_ID"])), after, reason)
         saved_count += len(campaign_rows)
 
     if skipped_count:
