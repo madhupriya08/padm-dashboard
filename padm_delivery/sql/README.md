@@ -19,7 +19,7 @@ and says at the top whether it's safe to re-run or run-once only.
 | 11 | `pre_signature_detail_table.sql` | `DM_PADM_PRE_SIGNATURE_DETAIL` table (Pre Signature Page's 3 tracking fields). | Yes |
 | 12 | `dashboard_access.sql` | Seeds the people allowed to open the dashboard into `DM_PADM_DASHBOARD_ACCESS`. | **No — run once** |
 | 13 | `segment_and_assumption_history.sql` | One-time 2026 historical backfill of mailfile cells and campaign CPP assumptions. | **No — run once** |
-| 14 | `acm_update_check.sql` | Creates (and resumes) a daily Snowflake Task that checks ACM's `LAST_MODIFIED_DATE` for every activated-but-not-Approved campaign and flags `SOURCE_CHANGE_PENDING_FLAG` if new data has landed since the last check. Runs 7am America/Los_Angeles on warehouse `RISK_XS`. Optional -- only needed once, to turn the daily check on. | Yes (re-running just recreates the same task) |
+| 14 | `acm_update_check.sql` | Creates (and resumes) a daily Snowflake Task that checks ACM's `LAST_MODIFIED_DATE` for every activated campaign (any status, Approved included) and flags `SOURCE_CHANGE_PENDING_FLAG` if new data has landed since the last check. Runs 7am America/Los_Angeles on warehouse `RISK_XS`. Optional -- only needed once, to turn the daily check on. If stored procedures/Tasks can't go to prod, use `scripts/check_acm_updates.py` on an external scheduler instead -- same MERGE, same effect. Once flagged, use Reprocess on the Campaign Creation tab to pull in the new data (`padm/repository.py`'s `reprocess_campaign()`). | Yes (re-running just recreates the same task) |
 
 Superseded and removed from this folder (no longer needed): the old `deploy.sql`, `tables.sql`,
 `views.sql`, an earlier `procedures.sql` (a different, now-deleted file — not the current one

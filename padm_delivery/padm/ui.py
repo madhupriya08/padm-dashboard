@@ -93,8 +93,8 @@ def header_bar(campaign):
     if campaign["locked"]:
         st.info("Approved - read only", icon=":material/lock:")
     if campaign["source_change_pending"]:
-        st.warning("ACM source data changed after this campaign was activated. Review the offers on the "
-                    "Campaign Creation tab.", icon=":material/sync_problem:")
+        st.warning("ACM source data changed since this campaign was activated. Use Reprocess on the "
+                    "Campaign Creation tab to pull in the latest data.", icon=":material/sync_problem:")
 
 
 def require_campaign(session, need_activation=True):

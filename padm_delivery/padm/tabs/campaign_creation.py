@@ -116,6 +116,20 @@ def _status_section(session, campaign):
     st.caption("NEW → DRAFT → IN_PROGRESS (v1, v2, …) → PENDING_APPROVAL (Signature Page 2) → APPROVED, "
                "or REJECTED → back to DRAFT. Approve / Reject are on the Signature Page 2 tab.")
     status = campaign["status"]
+    if campaign["source_change_pending"]:
+        with st.container(border=True):
+            st.markdown("**Reprocess with the latest ACM data**")
+            st.caption("ACM data changed since this campaign was activated. Reprocessing pulls in the "
+                       "current ACM offers as a new version, carries forward segment allocations and "
+                       "Pre Signature Page quantities (matched by reservation code), and resets status "
+                       "to DRAFT so the normal review runs again. The previous version is kept for audit.")
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                reason = ui.reason_input("cc_reprocess_reason")
+                if st.button("Reprocess", type="primary", icon=":material/sync:", key="cc_reprocess"):
+                    if ui.require_reason(reason):
+                        ui.run_action(SCOPE, lambda: repository.reprocess_campaign(
+                            session, campaign["id"], reason.strip()),
+                            lambda result: result[1])
     if status == "NEW":
         with st.container(horizontal=True, vertical_alignment="bottom"):
             reason = ui.reason_input("cc_activate_reason")

@@ -217,6 +217,97 @@ _ACM_TYPE_FILTER = (
 )
 
 
+def _insert_source_snapshot(session, binds):
+    """Writes one fresh ACM-offer snapshot (SOURCE_COMPONENT/OFFER/OFFER_PROFILE, all IS_CURRENT =
+    TRUE) for binds['source_version_id']. Shared by activate_campaign() (first snapshot) and
+    reprocess_campaign() (a later snapshot after ACM data changed) -- caller has already inserted
+    the matching DM_PADM_CAMPAIGN_SOURCE_VERSION row and retired any prior IS_CURRENT rows."""
+    exec_sql(
+        session,
+        f"""
+        INSERT INTO {SCHEMA}.DM_PADM_CAMPAIGN_SOURCE_COMPONENT
+            (CAMPAIGN_SOURCE_COMPONENT_ID, CAMPAIGN_SOURCE_VERSION_ID, CAMPAIGN_ID,
+             SOURCE_CAMPAIGN_IDENTIFICATION_CODE, SOURCE_CAMPAIGN_GROUP_CODE,
+             SOURCE_CAMPAIGN_GROUP_DESCRIPTION, SOURCE_CAMPAIGN_TYPE_CODE,
+             SOURCE_CAMPAIGN_TYPE_NAME, SOURCE_MAIL_DATE, SOURCE_GROUP_START_DATE,
+             SOURCE_GROUP_END_DATE, SOURCE_GROUP_RETIRE_DATE, SOURCE_GROUP_EXPIRE_DATE,
+             SOURCE_LETTER_EXPIRE_DATE, SOURCE_OFFER_COUNT)
+        SELECT UUID_STRING(), %(source_version_id)s, %(campaign_id)s,
+               SOURCE_CAMPAIGN_IDENTIFICATION_CODE, SOURCE_CAMPAIGN_GROUP_CODE,
+               SOURCE_CAMPAIGN_GROUP_DESCRIPTION, SOURCE_CAMPAIGN_TYPE_CODE,
+               SOURCE_CAMPAIGN_TYPE_NAME, SOURCE_MAIL_DATE, SOURCE_GROUP_START_DATE,
+               SOURCE_GROUP_END_DATE, SOURCE_GROUP_RETIRE_DATE, SOURCE_GROUP_EXPIRE_DATE,
+               SOURCE_LETTER_EXPIRE_DATE, COUNT(DISTINCT OFFER_RESERVATION_CODE)
+        FROM {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE
+        WHERE DATE_TRUNC('MONTH', SOURCE_MAIL_DATE)::DATE = %(reporting_month)s
+          AND {_ACM_TYPE_FILTER}
+        GROUP BY SOURCE_CAMPAIGN_IDENTIFICATION_CODE, SOURCE_CAMPAIGN_GROUP_CODE,
+                 SOURCE_CAMPAIGN_GROUP_DESCRIPTION, SOURCE_CAMPAIGN_TYPE_CODE,
+                 SOURCE_CAMPAIGN_TYPE_NAME, SOURCE_MAIL_DATE, SOURCE_GROUP_START_DATE,
+                 SOURCE_GROUP_END_DATE, SOURCE_GROUP_RETIRE_DATE, SOURCE_GROUP_EXPIRE_DATE,
+                 SOURCE_LETTER_EXPIRE_DATE
+        """,
+        binds,
+    )
+    exec_sql(
+        session,
+        f"""
+        INSERT INTO {SCHEMA}.DM_PADM_CAMPAIGN_OFFER
+            (CAMPAIGN_OFFER_ID, CAMPAIGN_SOURCE_VERSION_ID, CAMPAIGN_ID,
+             CAMPAIGN_SOURCE_COMPONENT_ID, OFFER_RESERVATION_CODE, PROGRAM_CODE,
+             PROGRAM_VERSION_NUMBER, PROGRAM_MATCH_STATUS, MATCHED_PROGRAM_VERSION_NUMBER,
+             SOURCE_CAMPAIGN_CODE, SOURCE_CAMPAIGN_NAME, SOURCE_CAMPAIGN_DESCRIPTION,
+             SOURCE_MAIL_DATE, OFFER_DESCRIPTION, OFFER_SEGMENT_NAME, TEST_TYPE,
+             SOURCE_CPP, PROMO_CODE, APPROVAL_CODE, UNDERWRITING_FLAG, PROSPECT_TYPE,
+             PRINT_VENDOR_ID, CRS_SCORE, CREDIT_BUREAU_MODEL, CREDIT_BUREAU_SCORE,
+             OFFER_STATUS, SOURCE_RECORD_ID, SOURCE_ROW_HASH, IS_CURRENT)
+        SELECT
+            UUID_STRING(), %(source_version_id)s, %(campaign_id)s, C.CAMPAIGN_SOURCE_COMPONENT_ID,
+            S.OFFER_RESERVATION_CODE, S.PROGRAM_CODE, S.PROGRAM_VERSION_NUMBER,
+            S.PROGRAM_MATCH_STATUS, S.MATCHED_PROGRAM_VERSION_NUMBER, S.SOURCE_CAMPAIGN_CODE,
+            S.SOURCE_CAMPAIGN_NAME, S.SOURCE_CAMPAIGN_DESCRIPTION, S.SOURCE_MAIL_DATE,
+            S.OFFER_DESCRIPTION, S.ACM_SEGMENT_NAME, S.TEST_TYPE, S.SOURCE_CPP, S.PROMO,
+            S.IVR, S.UNDERWRITING_FLAG, S.PROSPECT_TYPE, S.PRINT_VENDOR_ID, S.CRS_SCORE,
+            S.CREDIT_BUREAU_MODEL, S.CREDIT_BUREAU_SCORE, S.SOURCE_OFFER_STATUS,
+            S.SOURCE_RECORD_ID,
+            SHA2(COALESCE(S.SOURCE_CAMPAIGN_IDENTIFICATION_CODE, '') || '|' ||
+                 COALESCE(S.OFFER_RESERVATION_CODE, '') || '|' ||
+                 COALESCE(S.PROGRAM_CODE, '') || '|' ||
+                 COALESCE(TO_VARCHAR(S.PROGRAM_VERSION_NUMBER), '') || '|' ||
+                 COALESCE(S.OFFER_DESCRIPTION, '') || '|' ||
+                 COALESCE(TO_VARCHAR(S.SOURCE_CPP), ''), 256),
+            TRUE
+        FROM {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE AS S
+        INNER JOIN {SCHEMA}.DM_PADM_CAMPAIGN_SOURCE_COMPONENT AS C
+            ON C.CAMPAIGN_ID = %(campaign_id)s AND C.CAMPAIGN_SOURCE_VERSION_ID = %(source_version_id)s
+           AND COALESCE(C.SOURCE_CAMPAIGN_IDENTIFICATION_CODE, '') = COALESCE(S.SOURCE_CAMPAIGN_IDENTIFICATION_CODE, '')
+           AND COALESCE(C.SOURCE_CAMPAIGN_GROUP_CODE, '') = COALESCE(S.SOURCE_CAMPAIGN_GROUP_CODE, '')
+           AND C.SOURCE_MAIL_DATE = S.SOURCE_MAIL_DATE
+        WHERE DATE_TRUNC('MONTH', S.SOURCE_MAIL_DATE)::DATE = %(reporting_month)s
+          AND {_ACM_TYPE_FILTER}
+        QUALIFY ROW_NUMBER() OVER (
+            PARTITION BY S.OFFER_RESERVATION_CODE ORDER BY S.SOURCE_MAIL_DATE DESC, S.SOURCE_RECORD_ID DESC
+        ) = 1
+        """,
+        binds,
+    )
+    exec_sql(
+        session,
+        f"""
+        INSERT INTO {SCHEMA}.DM_PADM_CAMPAIGN_OFFER_PROFILE
+            (CAMPAIGN_OFFER_PROFILE_ID, CAMPAIGN_ID, CAMPAIGN_OFFER_ID, PROFILE_VERSION_NUMBER,
+             PROFILE_SOURCE_TYPE, ANNUAL_FEE, NETWORK, IS_CURRENT)
+        SELECT UUID_STRING(), O.CAMPAIGN_ID, O.CAMPAIGN_OFFER_ID, 1, 'ACM_SOURCE', S.ANNUAL_FEE, S.NETWORK, TRUE
+        FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER AS O
+        INNER JOIN {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE AS S
+            ON O.OFFER_RESERVATION_CODE = S.OFFER_RESERVATION_CODE AND O.SOURCE_MAIL_DATE = S.SOURCE_MAIL_DATE
+        WHERE O.CAMPAIGN_ID = %(campaign_id)s AND O.CAMPAIGN_SOURCE_VERSION_ID = %(source_version_id)s
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY O.CAMPAIGN_OFFER_ID ORDER BY S.SOURCE_RECORD_ID DESC) = 1
+        """,
+        binds,
+    )
+
+
 def activate_campaign(session, campaign_id, reason):
     """Snapshots ACM offers into DM_PADM_CAMPAIGN_OFFER for this campaign (NEW -> DRAFT), or
     refreshes an already-activated campaign when new ACM data exists. Direct SQL/Python --
@@ -296,90 +387,7 @@ def activate_campaign(session, campaign_id, reason):
                 """,
                 binds,
             )
-            exec_sql(
-                session,
-                f"""
-                INSERT INTO {SCHEMA}.DM_PADM_CAMPAIGN_SOURCE_COMPONENT
-                    (CAMPAIGN_SOURCE_COMPONENT_ID, CAMPAIGN_SOURCE_VERSION_ID, CAMPAIGN_ID,
-                     SOURCE_CAMPAIGN_IDENTIFICATION_CODE, SOURCE_CAMPAIGN_GROUP_CODE,
-                     SOURCE_CAMPAIGN_GROUP_DESCRIPTION, SOURCE_CAMPAIGN_TYPE_CODE,
-                     SOURCE_CAMPAIGN_TYPE_NAME, SOURCE_MAIL_DATE, SOURCE_GROUP_START_DATE,
-                     SOURCE_GROUP_END_DATE, SOURCE_GROUP_RETIRE_DATE, SOURCE_GROUP_EXPIRE_DATE,
-                     SOURCE_LETTER_EXPIRE_DATE, SOURCE_OFFER_COUNT)
-                SELECT UUID_STRING(), %(source_version_id)s, %(campaign_id)s,
-                       SOURCE_CAMPAIGN_IDENTIFICATION_CODE, SOURCE_CAMPAIGN_GROUP_CODE,
-                       SOURCE_CAMPAIGN_GROUP_DESCRIPTION, SOURCE_CAMPAIGN_TYPE_CODE,
-                       SOURCE_CAMPAIGN_TYPE_NAME, SOURCE_MAIL_DATE, SOURCE_GROUP_START_DATE,
-                       SOURCE_GROUP_END_DATE, SOURCE_GROUP_RETIRE_DATE, SOURCE_GROUP_EXPIRE_DATE,
-                       SOURCE_LETTER_EXPIRE_DATE, COUNT(DISTINCT OFFER_RESERVATION_CODE)
-                FROM {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE
-                WHERE DATE_TRUNC('MONTH', SOURCE_MAIL_DATE)::DATE = %(reporting_month)s
-                  AND {_ACM_TYPE_FILTER}
-                GROUP BY SOURCE_CAMPAIGN_IDENTIFICATION_CODE, SOURCE_CAMPAIGN_GROUP_CODE,
-                         SOURCE_CAMPAIGN_GROUP_DESCRIPTION, SOURCE_CAMPAIGN_TYPE_CODE,
-                         SOURCE_CAMPAIGN_TYPE_NAME, SOURCE_MAIL_DATE, SOURCE_GROUP_START_DATE,
-                         SOURCE_GROUP_END_DATE, SOURCE_GROUP_RETIRE_DATE, SOURCE_GROUP_EXPIRE_DATE,
-                         SOURCE_LETTER_EXPIRE_DATE
-                """,
-                binds,
-            )
-            exec_sql(
-                session,
-                f"""
-                INSERT INTO {SCHEMA}.DM_PADM_CAMPAIGN_OFFER
-                    (CAMPAIGN_OFFER_ID, CAMPAIGN_SOURCE_VERSION_ID, CAMPAIGN_ID,
-                     CAMPAIGN_SOURCE_COMPONENT_ID, OFFER_RESERVATION_CODE, PROGRAM_CODE,
-                     PROGRAM_VERSION_NUMBER, PROGRAM_MATCH_STATUS, MATCHED_PROGRAM_VERSION_NUMBER,
-                     SOURCE_CAMPAIGN_CODE, SOURCE_CAMPAIGN_NAME, SOURCE_CAMPAIGN_DESCRIPTION,
-                     SOURCE_MAIL_DATE, OFFER_DESCRIPTION, OFFER_SEGMENT_NAME, TEST_TYPE,
-                     SOURCE_CPP, PROMO_CODE, APPROVAL_CODE, UNDERWRITING_FLAG, PROSPECT_TYPE,
-                     PRINT_VENDOR_ID, CRS_SCORE, CREDIT_BUREAU_MODEL, CREDIT_BUREAU_SCORE,
-                     OFFER_STATUS, SOURCE_RECORD_ID, SOURCE_ROW_HASH, IS_CURRENT)
-                SELECT
-                    UUID_STRING(), %(source_version_id)s, %(campaign_id)s, C.CAMPAIGN_SOURCE_COMPONENT_ID,
-                    S.OFFER_RESERVATION_CODE, S.PROGRAM_CODE, S.PROGRAM_VERSION_NUMBER,
-                    S.PROGRAM_MATCH_STATUS, S.MATCHED_PROGRAM_VERSION_NUMBER, S.SOURCE_CAMPAIGN_CODE,
-                    S.SOURCE_CAMPAIGN_NAME, S.SOURCE_CAMPAIGN_DESCRIPTION, S.SOURCE_MAIL_DATE,
-                    S.OFFER_DESCRIPTION, S.ACM_SEGMENT_NAME, S.TEST_TYPE, S.SOURCE_CPP, S.PROMO,
-                    S.IVR, S.UNDERWRITING_FLAG, S.PROSPECT_TYPE, S.PRINT_VENDOR_ID, S.CRS_SCORE,
-                    S.CREDIT_BUREAU_MODEL, S.CREDIT_BUREAU_SCORE, S.SOURCE_OFFER_STATUS,
-                    S.SOURCE_RECORD_ID,
-                    SHA2(COALESCE(S.SOURCE_CAMPAIGN_IDENTIFICATION_CODE, '') || '|' ||
-                         COALESCE(S.OFFER_RESERVATION_CODE, '') || '|' ||
-                         COALESCE(S.PROGRAM_CODE, '') || '|' ||
-                         COALESCE(TO_VARCHAR(S.PROGRAM_VERSION_NUMBER), '') || '|' ||
-                         COALESCE(S.OFFER_DESCRIPTION, '') || '|' ||
-                         COALESCE(TO_VARCHAR(S.SOURCE_CPP), ''), 256),
-                    TRUE
-                FROM {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE AS S
-                INNER JOIN {SCHEMA}.DM_PADM_CAMPAIGN_SOURCE_COMPONENT AS C
-                    ON C.CAMPAIGN_ID = %(campaign_id)s AND C.CAMPAIGN_SOURCE_VERSION_ID = %(source_version_id)s
-                   AND COALESCE(C.SOURCE_CAMPAIGN_IDENTIFICATION_CODE, '') = COALESCE(S.SOURCE_CAMPAIGN_IDENTIFICATION_CODE, '')
-                   AND COALESCE(C.SOURCE_CAMPAIGN_GROUP_CODE, '') = COALESCE(S.SOURCE_CAMPAIGN_GROUP_CODE, '')
-                   AND C.SOURCE_MAIL_DATE = S.SOURCE_MAIL_DATE
-                WHERE DATE_TRUNC('MONTH', S.SOURCE_MAIL_DATE)::DATE = %(reporting_month)s
-                  AND {_ACM_TYPE_FILTER}
-                QUALIFY ROW_NUMBER() OVER (
-                    PARTITION BY S.OFFER_RESERVATION_CODE ORDER BY S.SOURCE_MAIL_DATE DESC, S.SOURCE_RECORD_ID DESC
-                ) = 1
-                """,
-                binds,
-            )
-            exec_sql(
-                session,
-                f"""
-                INSERT INTO {SCHEMA}.DM_PADM_CAMPAIGN_OFFER_PROFILE
-                    (CAMPAIGN_OFFER_PROFILE_ID, CAMPAIGN_ID, CAMPAIGN_OFFER_ID, PROFILE_VERSION_NUMBER,
-                     PROFILE_SOURCE_TYPE, ANNUAL_FEE, NETWORK, IS_CURRENT)
-                SELECT UUID_STRING(), O.CAMPAIGN_ID, O.CAMPAIGN_OFFER_ID, 1, 'ACM_SOURCE', S.ANNUAL_FEE, S.NETWORK, TRUE
-                FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER AS O
-                INNER JOIN {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE AS S
-                    ON O.OFFER_RESERVATION_CODE = S.OFFER_RESERVATION_CODE AND O.SOURCE_MAIL_DATE = S.SOURCE_MAIL_DATE
-                WHERE O.CAMPAIGN_ID = %(campaign_id)s AND O.CAMPAIGN_SOURCE_VERSION_ID = %(source_version_id)s
-                QUALIFY ROW_NUMBER() OVER (PARTITION BY O.CAMPAIGN_OFFER_ID ORDER BY S.SOURCE_RECORD_ID DESC) = 1
-                """,
-                binds,
-            )
+            _insert_source_snapshot(session, binds)
             exec_sql(
                 session,
                 f"""
@@ -440,6 +448,237 @@ def activate_campaign(session, campaign_id, reason):
     return campaign_id, (
         f"Campaign source snapshot completed. Components: {component_count}, "
         f"Offers: {offer_count}, Profiles: {profile_count}."
+    )
+
+
+def reprocess_campaign(session, campaign_id, reason):
+    """Pulls in a fresh ACM snapshot for a campaign that's already been activated, when ACM data
+    changed after the fact (SOURCE_CHANGE_PENDING_FLAG = TRUE) -- the one action available for a
+    campaign in DRAFT, IN_PROGRESS, PENDING_APPROVAL or APPROVED once Activate (NEW/DRAFT only) no
+    longer applies. Deliberately allowed on an APPROVED campaign (the one exception to that status
+    being read-only elsewhere) since stale ACM data is exactly the case that needs reopening.
+
+    Segment allocations and Pre Signature Page quantities are carried forward onto the new offer
+    snapshot by OFFER_RESERVATION_CODE (CAMPAIGN_OFFER_ID is different on every snapshot) so a
+    reprocess doesn't wipe out work already done; an offer that no longer appears in ACM simply has
+    nothing to carry forward to. Resets STATUS to DRAFT so the normal workflow runs again on the new
+    data. The old snapshot, allocations, pre-sig rows, and (if the campaign was APPROVED) its
+    Signature Page 2 snapshot are kept as IS_CURRENT = FALSE / unmodified history, never deleted."""
+    if not reason or not reason.strip():
+        return campaign_id, "Change Reason is required."
+
+    rows = session.sql(
+        f"SELECT STATUS, REPORTING_MONTH, CAMPAIGN_TYPE FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
+        params=[campaign_id],
+    ).collect()
+    if not rows:
+        return campaign_id, "Campaign was not found."
+    status, reporting_month, campaign_type = rows[0][0], rows[0][1], rows[0][2]
+    if status == "NEW":
+        return campaign_id, "Campaign hasn't been activated yet -- use Activate instead."
+
+    current = session.sql(
+        f"SELECT CAMPAIGN_SOURCE_VERSION_ID, SOURCE_VERSION_NUMBER FROM {SCHEMA}.DM_PADM_CAMPAIGN_SOURCE_VERSION "
+        f"WHERE CAMPAIGN_ID = ? AND IS_CURRENT = TRUE",
+        params=[campaign_id],
+    ).collect()
+    if not current:
+        return campaign_id, "Campaign hasn't been activated yet -- use Activate instead."
+    old_source_version_id, old_version_number = current[0][0], current[0][1]
+
+    next_version = old_version_number + 1
+
+    eligible = session.sql(
+        f"""
+        SELECT COUNT(*), SHA2(
+            COALESCE(TO_VARCHAR(?), '') || '|' || COALESCE(?, '') || '|' ||
+            COALESCE(TO_VARCHAR(COUNT(*)), '') || '|' ||
+            COALESCE(TO_VARCHAR(MIN(SOURCE_MAIL_DATE)), '') || '|' ||
+            COALESCE(TO_VARCHAR(MAX(SOURCE_MAIL_DATE)), ''), 256)
+        FROM {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE
+        WHERE DATE_TRUNC('MONTH', SOURCE_MAIL_DATE)::DATE = ?
+          AND ((? = 'MAIN' AND UPPER(TRIM(SOURCE_CAMPAIGN_GROUP_CODE)) = 'PADM')
+            OR (? = 'REMAIL' AND UPPER(TRIM(SOURCE_CAMPAIGN_GROUP_CODE)) IN ('MAP', 'PAREMAIL')))
+        """,
+        params=[reporting_month, campaign_type, reporting_month, campaign_type, campaign_type],
+    ).collect()
+    eligible_count, source_hash = eligible[0][0], eligible[0][1]
+    if eligible_count == 0:
+        return campaign_id, "No eligible ACM offers were found for the campaign month and type."
+
+    source_version_id = str(uuid.uuid4())
+    load_batch_id = str(uuid.uuid4())
+    binds = {
+        "campaign_id": campaign_id, "reporting_month": reporting_month, "type": campaign_type,
+        "source_version_id": source_version_id, "old_source_version_id": old_source_version_id,
+        "next_version": next_version, "source_hash": source_hash, "load_batch_id": load_batch_id,
+        "reason": reason.strip(),
+    }
+
+    try:
+        with transaction(session):
+            exec_sql(
+                session,
+                f"UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_SOURCE_VERSION SET IS_CURRENT = FALSE "
+                f"WHERE CAMPAIGN_ID = %(campaign_id)s AND CAMPAIGN_SOURCE_VERSION_ID = %(old_source_version_id)s",
+                binds,
+            )
+            exec_sql(
+                session,
+                f"UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_OFFER SET IS_CURRENT = FALSE "
+                f"WHERE CAMPAIGN_ID = %(campaign_id)s AND CAMPAIGN_SOURCE_VERSION_ID = %(old_source_version_id)s",
+                binds,
+            )
+            exec_sql(
+                session,
+                f"""
+                INSERT INTO {SCHEMA}.DM_PADM_CAMPAIGN_SOURCE_VERSION
+                    (CAMPAIGN_SOURCE_VERSION_ID, CAMPAIGN_ID, SOURCE_VERSION_NUMBER, SOURCE_HASH,
+                     SOURCE_ROW_COUNT, SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE, LOAD_BATCH_ID,
+                     IS_CURRENT, CHANGE_SUMMARY)
+                SELECT %(source_version_id)s, %(campaign_id)s, %(next_version)s, %(source_hash)s,
+                       COUNT(*), MIN(SOURCE_MAIL_DATE), MAX(SOURCE_MAIL_DATE), %(load_batch_id)s,
+                       TRUE, %(reason)s
+                FROM {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE
+                WHERE DATE_TRUNC('MONTH', SOURCE_MAIL_DATE)::DATE = %(reporting_month)s
+                  AND {_ACM_TYPE_FILTER}
+                """,
+                binds,
+            )
+            _insert_source_snapshot(session, binds)
+
+            # Carry forward segment allocations and Pre Signature Page quantities onto the new
+            # offer rows, matched by OFFER_RESERVATION_CODE -- read before the old rows are retired.
+            exec_sql(
+                session,
+                f"""
+                INSERT INTO {SCHEMA}.DM_PADM_OFFER_SEGMENT_ALLOCATION
+                    (OFFER_SEGMENT_ALLOCATION_ID, CAMPAIGN_ID, CAMPAIGN_OFFER_ID, SEGMENT_ID,
+                     WORKING_VERSION_NUMBER, POPULATION_DESCRIPTION, ALLOCATION_STATUS,
+                     INITIALIZATION_METHOD, IS_CURRENT, CHANGE_REASON, ROW_VERSION)
+                SELECT UUID_STRING(), %(campaign_id)s, NEW_O.CAMPAIGN_OFFER_ID, A.SEGMENT_ID,
+                       A.WORKING_VERSION_NUMBER, A.POPULATION_DESCRIPTION, A.ALLOCATION_STATUS,
+                       'CARRIED_FORWARD', TRUE, %(reason)s, 1
+                FROM {SCHEMA}.DM_PADM_OFFER_SEGMENT_ALLOCATION AS A
+                JOIN {SCHEMA}.DM_PADM_CAMPAIGN_OFFER AS OLD_O
+                    ON OLD_O.CAMPAIGN_OFFER_ID = A.CAMPAIGN_OFFER_ID
+                   AND OLD_O.CAMPAIGN_SOURCE_VERSION_ID = %(old_source_version_id)s
+                JOIN {SCHEMA}.DM_PADM_CAMPAIGN_OFFER AS NEW_O
+                    ON NEW_O.CAMPAIGN_SOURCE_VERSION_ID = %(source_version_id)s
+                   AND NEW_O.OFFER_RESERVATION_CODE = OLD_O.OFFER_RESERVATION_CODE
+                WHERE A.CAMPAIGN_ID = %(campaign_id)s AND A.IS_CURRENT = TRUE
+                """,
+                binds,
+            )
+            exec_sql(
+                session,
+                f"""
+                INSERT INTO {SCHEMA}.DM_PADM_PRE_SIGNATURE_DETAIL
+                    (PRE_SIGNATURE_DETAIL_ID, CAMPAIGN_ID, CAMPAIGN_OFFER_ID, TOTAL_AVAILABLE_VOLUME,
+                     QUANTITY_PERCENTAGE, QUANTITY_UNITS, OWNER_APPROVER, IS_CURRENT, CHANGE_REASON)
+                SELECT UUID_STRING(), %(campaign_id)s, NEW_O.CAMPAIGN_OFFER_ID, D.TOTAL_AVAILABLE_VOLUME,
+                       D.QUANTITY_PERCENTAGE, D.QUANTITY_UNITS, D.OWNER_APPROVER, TRUE, %(reason)s
+                FROM {SCHEMA}.DM_PADM_PRE_SIGNATURE_DETAIL AS D
+                JOIN {SCHEMA}.DM_PADM_CAMPAIGN_OFFER AS OLD_O
+                    ON OLD_O.CAMPAIGN_OFFER_ID = D.CAMPAIGN_OFFER_ID
+                   AND OLD_O.CAMPAIGN_SOURCE_VERSION_ID = %(old_source_version_id)s
+                JOIN {SCHEMA}.DM_PADM_CAMPAIGN_OFFER AS NEW_O
+                    ON NEW_O.CAMPAIGN_SOURCE_VERSION_ID = %(source_version_id)s
+                   AND NEW_O.OFFER_RESERVATION_CODE = OLD_O.OFFER_RESERVATION_CODE
+                WHERE D.CAMPAIGN_ID = %(campaign_id)s AND D.IS_CURRENT = TRUE
+                """,
+                binds,
+            )
+
+            # Now retire the old (pre-reprocess) allocation and pre-sig rows.
+            exec_sql(
+                session,
+                f"""
+                UPDATE {SCHEMA}.DM_PADM_OFFER_SEGMENT_ALLOCATION
+                   SET IS_CURRENT = FALSE, VALID_TO_TS = CURRENT_TIMESTAMP(),
+                       CHANGE_REASON = %(reason)s, ROW_VERSION = COALESCE(ROW_VERSION, 1) + 1,
+                       UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP()
+                 WHERE CAMPAIGN_ID = %(campaign_id)s AND IS_CURRENT = TRUE
+                   AND CAMPAIGN_OFFER_ID IN (
+                       SELECT CAMPAIGN_OFFER_ID FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER
+                       WHERE CAMPAIGN_SOURCE_VERSION_ID = %(old_source_version_id)s)
+                """,
+                binds,
+            )
+            exec_sql(
+                session,
+                f"""
+                UPDATE {SCHEMA}.DM_PADM_PRE_SIGNATURE_DETAIL
+                   SET IS_CURRENT = FALSE, VALID_TO_TS = CURRENT_TIMESTAMP()
+                 WHERE CAMPAIGN_ID = %(campaign_id)s AND IS_CURRENT = TRUE
+                   AND CAMPAIGN_OFFER_ID IN (
+                       SELECT CAMPAIGN_OFFER_ID FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER
+                       WHERE CAMPAIGN_SOURCE_VERSION_ID = %(old_source_version_id)s)
+                """,
+                binds,
+            )
+
+            exec_sql(
+                session,
+                f"""
+                UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_1
+                   SET STATUS = 'DRAFT', SOURCE_CHANGE_PENDING_FLAG = FALSE,
+                       CURRENT_SOURCE_VERSION_NUMBER = %(next_version)s,
+                       CURRENT_WORKING_VERSION_NUMBER = COALESCE(CURRENT_WORKING_VERSION_NUMBER, 1) + 1,
+                       ROW_VERSION = COALESCE(ROW_VERSION, 0) + 1,
+                       UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP()
+                 WHERE CAMPAIGN_ID = %(campaign_id)s
+                """,
+                binds,
+            )
+            exec_sql(
+                session,
+                f"""
+                INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
+                SELECT UUID_STRING(), %(campaign_id)s, %(old_status)s, 'DRAFT', %(reason)s,
+                       'ACM source data changed -- campaign reprocessed (source v' || %(next_version)s || ')'
+                """,
+                {**binds, "old_status": status},
+            )
+            exec_sql(
+                session,
+                f"""
+                INSERT INTO {SCHEMA}.DM_PADM_CHANGE_EVENT
+                    (CHANGE_EVENT_ID, CAMPAIGN_ID, ENTITY_TYPE, ENTITY_ID, CHANGE_TYPE,
+                     BEFORE_VALUE, AFTER_VALUE, CHANGE_REASON)
+                SELECT UUID_STRING(), %(campaign_id)s, 'CAMPAIGN_SOURCE_VERSION', %(source_version_id)s,
+                       'CAMPAIGN_REPROCESSED',
+                       OBJECT_CONSTRUCT('STATUS', %(old_status)s, 'SOURCE_VERSION_NUMBER', %(old_version)s),
+                       OBJECT_CONSTRUCT('STATUS', 'DRAFT', 'SOURCE_VERSION_NUMBER', %(next_version)s),
+                       %(reason)s
+                """,
+                {**binds, "old_status": status, "old_version": old_version_number},
+            )
+
+            component_count = session.sql(
+                f"SELECT COUNT(*) FROM {SCHEMA}.DM_PADM_CAMPAIGN_SOURCE_COMPONENT "
+                f"WHERE CAMPAIGN_ID = ? AND CAMPAIGN_SOURCE_VERSION_ID = ?",
+                params=[campaign_id, source_version_id],
+            ).collect()[0][0]
+            offer_count = session.sql(
+                f"SELECT COUNT(*) FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER "
+                f"WHERE CAMPAIGN_ID = ? AND CAMPAIGN_SOURCE_VERSION_ID = ?",
+                params=[campaign_id, source_version_id],
+            ).collect()[0][0]
+            profile_count = session.sql(
+                f"SELECT COUNT(*) FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER_PROFILE "
+                f"WHERE CAMPAIGN_ID = ? AND IS_CURRENT = TRUE",
+                params=[campaign_id],
+            ).collect()[0][0]
+            if component_count == 0 or offer_count == 0 or profile_count != offer_count:
+                raise _ActivationValidationFailed()
+    except _ActivationValidationFailed:
+        return campaign_id, "Reprocess validation failed. No changes were committed."
+
+    return campaign_id, (
+        f"Campaign reprocessed with the latest ACM data (source v{next_version}); status reset to DRAFT. "
+        f"Offers: {offer_count}. Review the Pre Signature Page and Signature Page before resubmitting."
     )
 
 

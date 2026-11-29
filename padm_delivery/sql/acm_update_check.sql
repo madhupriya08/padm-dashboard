@@ -4,10 +4,11 @@ USE DATABASE DB_RISK;
 USE SCHEMA RISK_SBX;
 
 -- Daily check: has ACM's LAST_MODIFIED_DATE moved past what we last saw, for any campaign that's
--- been activated but isn't Approved (NEW has nothing to compare yet; APPROVED is locked)? If so,
--- flag SOURCE_CHANGE_PENDING_FLAG -- the same flag Campaign Creation's header already shows a
--- warning banner for -- and advance the watermark so tomorrow's check compares against today's
--- latest, not today's.
+-- been activated (NEW has no snapshot yet to compare against, so it's excluded; everything else,
+-- Approved included, can be reopened via Reprocess on the Campaign Creation tab)? If so, flag
+-- SOURCE_CHANGE_PENDING_FLAG -- the same flag Campaign Creation's header already shows a warning
+-- banner for -- and advance the watermark so tomorrow's check compares against today's latest, not
+-- today's.
 CREATE OR REPLACE TASK TASK_PADM_CHECK_ACM_UPDATES
     WAREHOUSE = RISK_XS
     SCHEDULE = 'USING CRON 0 7 * * * America/Los_Angeles'
@@ -33,7 +34,7 @@ USING (
     GROUP BY 1, 2
 ) AS S
     ON T.REPORTING_MONTH = S.REPORTING_MONTH AND T.CAMPAIGN_TYPE = S.CAMPAIGN_TYPE
-WHEN MATCHED AND T.STATUS NOT IN ('NEW', 'APPROVED') THEN UPDATE SET
+WHEN MATCHED AND T.STATUS <> 'NEW' THEN UPDATE SET
     T.SOURCE_CHANGE_PENDING_FLAG = IFF(
         S.LATEST_MODIFIED > COALESCE(T.SOURCE_LAST_MODIFIED_CHECKED, '1900-01-01'::TIMESTAMP_NTZ),
         TRUE, T.SOURCE_CHANGE_PENDING_FLAG
