@@ -617,6 +617,21 @@ def reprocess_campaign(session, campaign_id, reason):
                 """,
                 binds,
             )
+            # And the old offer profile rows -- _insert_source_snapshot() only inserts the new
+            # ones; without this, the old offers' profile rows stay IS_CURRENT and the count check
+            # below never matches offer_count again.
+            exec_sql(
+                session,
+                f"""
+                UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_OFFER_PROFILE
+                   SET IS_CURRENT = FALSE
+                 WHERE CAMPAIGN_ID = %(campaign_id)s AND IS_CURRENT = TRUE
+                   AND CAMPAIGN_OFFER_ID IN (
+                       SELECT CAMPAIGN_OFFER_ID FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER
+                       WHERE CAMPAIGN_SOURCE_VERSION_ID = %(old_source_version_id)s)
+                """,
+                binds,
+            )
 
             exec_sql(
                 session,
