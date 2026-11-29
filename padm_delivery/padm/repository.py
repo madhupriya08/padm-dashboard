@@ -499,18 +499,21 @@ def signature_live(session, campaign_id):
     )
 
 
-def sibling_campaign(session, campaign_id):
-    """The other campaign type (MAIN<->REMAIL) for the same reporting month, if one exists."""
+def campaigns_for_month(session, reporting_month):
+    """Both campaigns (Main and/or Remail, whichever exist) for an explicit reporting month --
+    Pre Signature Page's own month/year picker uses this to look a month up directly, rather than
+    only following whichever campaign is active elsewhere in the app. Same columns as
+    campaign_header(); Main sorts first when both exist."""
     return df(
         session,
         f"""
-        SELECT P.CAMPAIGN_ID, P.CAMPAIGN_DISPLAY_NAME, P.CAMPAIGN_TYPE, P.STATUS
-        FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 AS C
-        JOIN {SCHEMA}.DM_PADM_CAMPAIGN_1 AS P
-          ON P.REPORTING_MONTH = C.REPORTING_MONTH AND P.CAMPAIGN_TYPE <> C.CAMPAIGN_TYPE
-        WHERE C.CAMPAIGN_ID = %(c)s
+        SELECT CAMPAIGN_ID, CAMPAIGN_DISPLAY_NAME, REPORTING_MONTH, CAMPAIGN_TYPE, STATUS,
+               SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE, SOURCE_CHANGE_PENDING_FLAG,
+               CURRENT_WORKING_VERSION_NUMBER, ROW_VERSION
+        FROM {SCHEMA}.VW_PADM_CAMPAIGN_CURRENT WHERE REPORTING_MONTH = %(m)s
+        ORDER BY CASE CAMPAIGN_TYPE WHEN 'MAIN' THEN 0 ELSE 1 END
         """,
-        {"c": campaign_id},
+        {"m": reporting_month},
     )
 
 

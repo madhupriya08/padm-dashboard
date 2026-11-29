@@ -5,12 +5,16 @@ apart); saving routes each offer back to its own campaign, skipping one that's A
 is one combined field: a value ending in "%" is a percentage of that row's Volume, otherwise a flat
 amount -- whichever isn't typed is derived from the other where possible."""
 
+import datetime as dt
+
 import streamlit as st
 import pandas as pd
 
 from padm import exports, repository, ui
 
 SCOPE = "pre_signature_page"
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+          "October", "November", "December"]
 NEW_COLUMNS = ["TOTAL_AVAILABLE_VOLUME", "QUANTITY_PERCENTAGE", "QUANTITY_UNITS", "OWNER_APPROVER"]
 VOL_LABEL = "Volume"
 QTY_LABEL = "Quantity"
@@ -43,24 +47,61 @@ def _saved_quantity_display(saved_pct, saved_units):
     return _display_text(saved_units, ui.parse_volume, ui.format_volume)
 
 
+def _campaign_dict(row):
+    """Same shape ui.campaign_context() returns, built from a campaigns_for_month() row instead
+    of the session-state-active campaign."""
+    return {
+        "id": row["CAMPAIGN_ID"],
+        "name": row["CAMPAIGN_DISPLAY_NAME"],
+        "status": row["STATUS"],
+        "type": row["CAMPAIGN_TYPE"],
+        "reporting_month": row["REPORTING_MONTH"],
+        "working_version": int(row["CURRENT_WORKING_VERSION_NUMBER"] or 1),
+        "locked": row["STATUS"] == repository.READ_ONLY_STATUS,
+        "activated": row["STATUS"] != "NEW",
+    }
+
+
+def _month_picker(session):
+    """Independent of whichever campaign is active elsewhere in the app (st.session_state) --
+    defaults to that campaign's month if one is active, otherwise the current month."""
+    default_month = dt.date.today().replace(day=1)
+    active_id = st.session_state.get(ui.CAMPAIGN_KEY)
+    if active_id:
+        header = repository.campaign_header(session, active_id)
+        if not header.empty:
+            default_month = header.iloc[0]["REPORTING_MONTH"]
+    c1, c2 = st.columns(2)
+    month = c1.selectbox("Month", range(1, 13), index=default_month.month - 1,
+                         format_func=lambda m: MONTHS[m - 1], key="psp_month")
+    years = range(default_month.year - 3, default_month.year + 2)
+    year = c2.selectbox("Year", years, index=list(years).index(default_month.year), key="psp_year")
+    return dt.date(year, month, 1)
+
+
 def render(session):
     st.header("Pre Signature Page")
-    campaign = ui.require_campaign(session)
-    if campaign is None:
-        return
+    reporting_month = _month_picker(session)
     ui.show_flash(SCOPE)
 
-    sibling = repository.sibling_campaign(session, campaign["id"])
-    campaign_type_by_id = {campaign["id"]: "Main" if campaign.get("type", "MAIN") == "MAIN" else "Remail"}
-    campaign_ids = [campaign["id"]]
-    if not sibling.empty:
-        sib = sibling.iloc[0]
-        campaign_ids.append(sib["CAMPAIGN_ID"])
-        campaign_type_by_id[sib["CAMPAIGN_ID"]] = "Main" if sib["CAMPAIGN_TYPE"] == "MAIN" else "Remail"
-        st.caption(f"{campaign['name']} -- also showing {sib['CAMPAIGN_DISPLAY_NAME']} "
-                   f"({sib['STATUS']}) for the same month.")
+    found = repository.campaigns_for_month(session, reporting_month)
+    if found.empty:
+        st.info(f"No campaign exists for {MONTHS[reporting_month.month - 1]} {reporting_month.year} yet "
+                "-- create one on Campaign Creation.")
+        return
+
+    campaigns = [_campaign_dict(found.iloc[i]) for i in range(len(found))]
+    campaign = campaigns[0]  # Main sorts first when both exist (campaigns_for_month's ORDER BY)
+    campaign_ids = [c["id"] for c in campaigns]
+    campaign_type_by_id = {c["id"]: "Main" if c["type"] == "MAIN" else "Remail" for c in campaigns}
+    locked = all(c["locked"] for c in campaigns)
+
+    if len(campaigns) == 2:
+        st.caption(f"{campaigns[0]['name']} ({campaigns[0]['status']}) and {campaigns[1]['name']} "
+                   f"({campaigns[1]['status']}) -- both shown together below.")
     else:
-        st.caption(f"{campaign['name']} -- no Main/Remail sibling campaign exists for this month yet.")
+        st.caption(f"{campaign['name']} ({campaign['status']}) -- no Main/Remail sibling campaign "
+                   "exists for this month yet.")
     st.caption("ACM offer data in the Matrix Creation Tool's column order, plus Volume / Quantity / "
                "Owner-Approver -- carried forward from the previous campaign for a matching offer "
                "(by reservation code) until saved here. K/MM shorthand accepted (160k, 2.7mm, 165,000). "
@@ -137,7 +178,6 @@ def render(session):
     frame[OWNER_LABEL] = saved["OWNER_APPROVER"].map(_text)
 
     st.subheader("Offers")
-    locked = campaign["locked"]
     reason = ui.reason_input(f"psp_reason_{campaign['id']}", disabled=locked)
     editable_cols = {VOL_LABEL, QTY_LABEL, OWNER_LABEL}
     edited = st.data_editor(
