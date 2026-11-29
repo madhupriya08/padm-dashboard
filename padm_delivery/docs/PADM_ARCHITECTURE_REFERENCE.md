@@ -72,7 +72,7 @@ source version* — the same real-world offer gets a **brand-new row with a new
 `CAMPAIGN_OFFER_ID`** every time the campaign is reprocessed (this is why `previous_pre_signature_detail()`
 and Reprocess's carry-forward logic match rows by `OFFER_RESERVATION_CODE`, not `CAMPAIGN_OFFER_ID` —
 that ID is not stable across snapshots). `IS_CURRENT = TRUE` marks the current snapshot's rows.
-Columns (from the INSERT in `repository.py`'s `_insert_source_snapshot()`, mirroring the original
+Columns (from the INSERT in `repository/campaign.py`'s `_insert_source_snapshot()`, mirroring the original
 `SP_PADM_ACTIVATE_CAMPAIGN`): `CAMPAIGN_OFFER_ID` (PK), `CAMPAIGN_SOURCE_VERSION_ID` (FK),
 `CAMPAIGN_ID` (FK), `CAMPAIGN_SOURCE_COMPONENT_ID` (FK), `OFFER_RESERVATION_CODE` (the stable
 natural key across snapshots), `PROGRAM_CODE`, `PROGRAM_VERSION_NUMBER`, `PROGRAM_MATCH_STATUS`,
@@ -433,20 +433,27 @@ Campaign and Pre Signature Page.
 
 ## 5. Stored procedures: conversion status
 
-All 8 still live in `sql/procedures.sql` for reference (nothing's been deleted), but `repository.py`
-no longer calls any of them -- `grep -n 'call_proc(' padm_delivery/padm/repository.py` returns
+All 8 still live in `sql/procedures.sql` for reference (nothing's been deleted), but the app
+no longer calls any of them -- `grep -rn 'call_proc(' padm_delivery/padm/repository/` returns
 nothing. All 8 are converted:
 
-| Procedure | Converted to |
-|---|---|
-| `SP_PADM_ACTIVATE_CAMPAIGN` | `activate_campaign()` / `reprocess_campaign()` |
-| `SP_PADM_TRANSITION_CAMPAIGN_STATUS` | `transition_status()` |
-| `SP_PADM_SAVE_CAMPAIGN_ASSUMPTION` | `save_campaign_assumption()` |
-| `SP_PADM_SAVE_SEGMENT_ASSUMPTION` | `save_segment_assumption()` |
-| `SP_PADM_SAVE_SELECTION_SET` | `_save_selection_set()` (called from `save_selections()`) |
-| `SP_PADM_RUN_CALCULATION` | `run_calculation()` |
-| `SP_PADM_GENERATE_SIGNATURE_PAGE_2` | `generate_signature_page_2()` |
-| `SP_PADM_ACTIVATE_CDE_VERSION` | `_activate_cde_version()` (called from `load_cde_version()`) |
+| Procedure | Converted to | Lives in |
+|---|---|---|
+| `SP_PADM_ACTIVATE_CAMPAIGN` | `activate_campaign()` / `reprocess_campaign()` | `repository/campaign.py` |
+| `SP_PADM_TRANSITION_CAMPAIGN_STATUS` | `transition_status()` | `repository/campaign.py` |
+| `SP_PADM_SAVE_CAMPAIGN_ASSUMPTION` | `save_campaign_assumption()` | `repository/assumptions.py` |
+| `SP_PADM_SAVE_SEGMENT_ASSUMPTION` | `save_segment_assumption()` | `repository/assumptions.py` |
+| `SP_PADM_SAVE_SELECTION_SET` | `_save_selection_set()` (called from `save_selections()`) | `repository/cde_selection.py` |
+| `SP_PADM_RUN_CALCULATION` | `run_calculation()` | `repository/calculation.py` |
+| `SP_PADM_GENERATE_SIGNATURE_PAGE_2` | `generate_signature_page_2()` | `repository/calculation.py` |
+| `SP_PADM_ACTIVATE_CDE_VERSION` | `_activate_cde_version()` (called from `load_cde_version()`) | `repository/cde_selection.py` |
+
+**`repository.py` is now a package, not a single file.** `padm/repository/` holds one module per
+domain (`campaign.py`, `pre_signature.py`, `calculation.py`, `assumptions.py`, `segment.py`,
+`cde_selection.py`, plus `_shared.py` for the few cross-domain helpers). `repository/__init__.py`
+re-exports every name, so every existing call site (`from padm import repository` then
+`repository.<name>(...)`) keeps working unchanged -- this was a pure reorganization, not a logic
+change, done specifically to fix the "repository.py is a 2,300-line god module" coupling issue.
 
 Every converted function keeps the exact same validations, same tables written, same transaction
 boundaries as its stored-procedure original — the conversions are a mechanical rewrite (SQL ➜
