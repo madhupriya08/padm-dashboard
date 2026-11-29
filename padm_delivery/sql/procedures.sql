@@ -2,6 +2,9 @@
 USE DATABASE DB_RISK;
 USE SCHEMA RISK_SBX;
 
+-- No longer called by the app -- repository.activate_campaign() now runs this same logic directly
+-- in Python/SQL (first of the 8 procedures converted this way). Left here, unaltered, for
+-- reference and as an easy rollback if needed; safe to drop once that's no longer wanted.
 -- Snapshots ACM offers into DM_PADM_CAMPAIGN_OFFER for this campaign (NEW -> DRAFT), or refreshes an already-activated campaign when new ACM data exists.
 CREATE OR REPLACE PROCEDURE SP_PADM_ACTIVATE_CAMPAIGN(P_CAMPAIGN_ID VARCHAR, P_CHANGE_REASON VARCHAR)
 RETURNS VARCHAR
