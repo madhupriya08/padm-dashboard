@@ -710,7 +710,138 @@ def create_and_activate_campaign(session, reporting_month, campaign_type, reason
 
 
 def transition_status(session, campaign_id, to_status, reason, comment=None):
-    return call_proc(session, "SP_PADM_TRANSITION_CAMPAIGN_STATUS", [campaign_id, to_status, reason, comment])
+    """Direct SQL -- previously SP_PADM_TRANSITION_CAMPAIGN_STATUS (still in sql/procedures.sql for
+    reference, no longer called). Same validations, same tables written, same allowed transitions:
+    DRAFT/IN_PROGRESS -> IN_PROGRESS, PENDING_APPROVAL -> APPROVED/REJECTED (REJECTED immediately
+    bounces to DRAFT, same as before -- REJECTED is never a resting STATUS value)."""
+    to_status = (to_status or "").strip().upper()
+    if not reason or not reason.strip():
+        raise ProcedureError("Change Reason is required.")
+    reason = reason.strip()
+
+    rows = session.sql(
+        f"SELECT STATUS, CURRENT_WORKING_VERSION_NUMBER FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
+        params=[campaign_id],
+    ).collect()
+    if not rows:
+        raise ProcedureError("Campaign was not found.")
+    from_status, working_version = rows[0][0], rows[0][1]
+    if from_status == "APPROVED":
+        raise ProcedureError("Approved -- read only.")
+    allowed = ((from_status in ("DRAFT", "IN_PROGRESS") and to_status == "IN_PROGRESS")
+               or (from_status == "PENDING_APPROVAL" and to_status in ("APPROVED", "REJECTED")))
+    if not allowed:
+        raise ProcedureError(f"Transition {from_status} -> {to_status} is not allowed.")
+
+    binds = {"campaign_id": campaign_id, "from_status": from_status, "reason": reason, "comment": comment}
+
+    with transaction(session):
+        if to_status == "IN_PROGRESS":
+            next_version = working_version + 1 if from_status == "IN_PROGRESS" else working_version
+            exec_sql(
+                session,
+                f"""
+                UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_1
+                   SET STATUS = 'IN_PROGRESS',
+                       CURRENT_WORKING_VERSION_NUMBER = CURRENT_WORKING_VERSION_NUMBER + IFF(%(from_status)s = 'IN_PROGRESS', 1, 0),
+                       ROW_VERSION = ROW_VERSION + 1, UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP()
+                 WHERE CAMPAIGN_ID = %(campaign_id)s
+                """,
+                binds,
+            )
+            exec_sql(
+                session,
+                f"""
+                INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
+                SELECT UUID_STRING(), %(campaign_id)s, %(from_status)s, 'IN_PROGRESS', %(reason)s,
+                       COALESCE(%(comment)s || ' ', '') || '(working version v' || %(next_version)s || ')'
+                """,
+                {**binds, "next_version": next_version},
+            )
+
+        elif to_status == "APPROVED":
+            snap = session.sql(
+                f"SELECT MAX(SIGNATURE_VERSION_NUMBER) FROM {SCHEMA}.DM_PADM_SIGNATURE_PAGE_2_SNAPSHOT "
+                f"WHERE CAMPAIGN_ID = ?",
+                params=[campaign_id],
+            ).collect()
+            snapshot_version = snap[0][0] if snap else None
+            if snapshot_version is None:
+                raise ProcedureError("Generate Signature Page 2 before approving.")
+            exec_sql(
+                session,
+                f"UPDATE {SCHEMA}.DM_PADM_SIGNATURE_PAGE_2_SNAPSHOT SET SNAPSHOT_STATUS = 'APPROVED' "
+                f"WHERE CAMPAIGN_ID = %(campaign_id)s AND SIGNATURE_VERSION_NUMBER = %(v)s",
+                {**binds, "v": snapshot_version},
+            )
+            exec_sql(
+                session,
+                f"UPDATE {SCHEMA}.DM_PADM_SELECTION_SET SET IS_FINAL = TRUE, STATUS = 'APPROVED' "
+                f"WHERE CAMPAIGN_ID = %(campaign_id)s AND IS_CURRENT = TRUE",
+                binds,
+            )
+            exec_sql(
+                session,
+                f"UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_1 SET STATUS = 'APPROVED', ROW_VERSION = ROW_VERSION + 1, "
+                f"UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP() WHERE CAMPAIGN_ID = %(campaign_id)s",
+                binds,
+            )
+            exec_sql(
+                session,
+                f"""
+                INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
+                SELECT UUID_STRING(), %(campaign_id)s, %(from_status)s, 'APPROVED', %(reason)s, %(comment)s
+                """,
+                binds,
+            )
+            _change_event(
+                session, campaign_id, "SIGNATURE_PAGE_2", campaign_id, "APPROVED",
+                {"STATUS": from_status},
+                {"STATUS": "APPROVED", "SIGNATURE_VERSION_NUMBER": snapshot_version, "WORKING_VERSION_NUMBER": working_version},
+                reason,
+            )
+
+        else:  # REJECTED -- bounces straight to DRAFT, never a resting STATUS value
+            exec_sql(
+                session,
+                f"UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_1 SET STATUS = 'DRAFT', ROW_VERSION = ROW_VERSION + 1, "
+                f"UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP() WHERE CAMPAIGN_ID = %(campaign_id)s",
+                binds,
+            )
+            exec_sql(
+                session,
+                f"""
+                UPDATE {SCHEMA}.DM_PADM_SIGNATURE_PAGE_2_SNAPSHOT SET SNAPSHOT_STATUS = 'REJECTED'
+                 WHERE CAMPAIGN_ID = %(campaign_id)s
+                   AND SIGNATURE_VERSION_NUMBER = (SELECT MAX(SIGNATURE_VERSION_NUMBER)
+                                                    FROM {SCHEMA}.DM_PADM_SIGNATURE_PAGE_2_SNAPSHOT
+                                                    WHERE CAMPAIGN_ID = %(campaign_id)s)
+                """,
+                binds,
+            )
+            exec_sql(
+                session,
+                f"""
+                INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
+                SELECT UUID_STRING(), %(campaign_id)s, %(from_status)s, 'REJECTED', %(reason)s, %(comment)s
+                """,
+                binds,
+            )
+            exec_sql(
+                session,
+                f"""
+                INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
+                SELECT UUID_STRING(), %(campaign_id)s, 'REJECTED', 'DRAFT', %(reason)s,
+                       'Returned to draft after rejection'
+                """,
+                binds,
+            )
+
+    return f"Campaign moved to {'DRAFT (rejected)' if to_status == 'REJECTED' else to_status}."
 
 
 def workflow_history(session, campaign_id):
