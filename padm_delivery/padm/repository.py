@@ -1181,12 +1181,71 @@ def segment_assumption_history(session, campaign_id, segment_id):
 
 
 def save_campaign_assumption(session, campaign_id, values, expected_version, reason):
-    """values: stored-unit dict keyed CPP / UNIT_COST / NBR / UNWIND_RATE."""
-    return call_proc(
-        session, "SP_PADM_SAVE_CAMPAIGN_ASSUMPTION",
-        [campaign_id, values.get("CPP"), values.get("UNIT_COST"), values.get("NBR"), values.get("UNWIND_RATE"),
-         expected_version, reason],
-    )
+    """values: stored-unit dict keyed CPP / UNIT_COST / NBR / UNWIND_RATE (only UNIT_COST is ever
+    set from the UI now -- the other three are kept here only so old history stays readable).
+    Direct SQL -- previously SP_PADM_SAVE_CAMPAIGN_ASSUMPTION (still in sql/procedures.sql for
+    reference, no longer called). Same validations, same versioning, same tables written."""
+    if not reason or not reason.strip():
+        raise ProcedureError("Change Reason is required.")
+    reason = reason.strip()
+    cpp, unit_cost, nbr, unwind_rate = values.get("CPP"), values.get("UNIT_COST"), values.get("NBR"), values.get("UNWIND_RATE")
+    if any(v is not None and v < 0 for v in (cpp, unit_cost, nbr, unwind_rate)):
+        raise ProcedureError("CPP, Unit Cost, NBR and Unwind Rate must be >= 0.")
+
+    rows = session.sql(f"SELECT STATUS FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
+                        params=[campaign_id]).collect()
+    if not rows:
+        raise ProcedureError("Campaign was not found.")
+    if rows[0][0] == "APPROVED":
+        raise ProcedureError("Approved -- read only.")
+
+    current_version = session.sql(
+        f"SELECT COALESCE(MAX(VERSION_NUMBER), 0) FROM {SCHEMA}.DM_PADM_CAMPAIGN_ASSUMPTION_VERSION "
+        f"WHERE CAMPAIGN_ID = ?", params=[campaign_id],
+    ).collect()[0][0]
+    if expected_version is not None and current_version != expected_version:
+        raise ProcedureError(STALE_MESSAGE)
+    next_version = current_version + 1
+
+    before = session.sql(
+        f"SELECT VERSION_NUMBER, NBR, UNWIND_RATE FROM {SCHEMA}.DM_PADM_CAMPAIGN_ASSUMPTION_VERSION "
+        f"WHERE CAMPAIGN_ID = ? AND IS_CURRENT = TRUE", params=[campaign_id],
+    ).collect()
+    before_values = before[0].as_dict() if before else None
+    binds = {"campaign_id": campaign_id, "next_version": next_version, "reason": reason,
+             "cpp": cpp, "unit_cost": unit_cost, "nbr": nbr, "unwind_rate": unwind_rate}
+
+    with transaction(session):
+        _change_event(session, campaign_id, "CAMPAIGN_ASSUMPTION", campaign_id, "VERSION_CREATED",
+                      before_values, {"VERSION_NUMBER": next_version, "CPP": cpp, "UNIT_COST": unit_cost,
+                                      "NBR": nbr, "UNWIND_RATE": unwind_rate}, reason)
+        exec_sql(
+            session,
+            f"""
+            INSERT INTO {SCHEMA}.DM_PADM_CAMPAIGN_ASSUMPTION_VERSION
+                (CAMPAIGN_ASSUMPTION_VERSION_ID, CAMPAIGN_ID, VERSION_NUMBER, CPP, UNIT_COST, NBR, UNWIND_RATE,
+                 RATE_ADJUSTMENT, SEASONALITY_REDUCTION, UNWIND_RATE_ADJUSTMENT,
+                 IS_CURRENT, CHANGE_REASON, ROW_VERSION, UPDATED_BY, UPDATED_TS)
+            SELECT UUID_STRING(), %(campaign_id)s, %(next_version)s, %(cpp)s, %(unit_cost)s, %(nbr)s, %(unwind_rate)s,
+                   P.RATE_ADJUSTMENT, P.SEASONALITY_REDUCTION, P.UNWIND_RATE_ADJUSTMENT,
+                   TRUE, %(reason)s, %(next_version)s, CURRENT_USER(), CURRENT_TIMESTAMP()
+            FROM (SELECT 1 AS K) AS D
+            LEFT JOIN {SCHEMA}.DM_PADM_CAMPAIGN_ASSUMPTION_VERSION AS P
+                   ON P.CAMPAIGN_ID = %(campaign_id)s AND P.IS_CURRENT = TRUE
+            """,
+            binds,
+        )
+        exec_sql(
+            session,
+            f"""
+            UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_ASSUMPTION_VERSION
+               SET IS_CURRENT = (VERSION_NUMBER = %(next_version)s),
+                   EFFECTIVE_TO_TS = IFF(VERSION_NUMBER = %(next_version)s, NULL, CURRENT_TIMESTAMP())
+             WHERE CAMPAIGN_ID = %(campaign_id)s AND (IS_CURRENT = TRUE OR VERSION_NUMBER = %(next_version)s)
+            """,
+            binds,
+        )
+    return f"Campaign assumption version {next_version} saved."
 
 
 def save_segment_assumption(session, campaign_id, segment_id, values, expected_version, reason):
