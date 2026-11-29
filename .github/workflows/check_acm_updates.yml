@@ -1,0 +1,36 @@
+name: Daily ACM update check
+
+# Runs scripts/check_acm_updates.py on a schedule. NOTE: this uses GitHub's hosted
+# runners, which live on the public internet -- if your Snowflake account is only
+# reachable via PrivateLink/VPN (this one is), this workflow likely CANNOT connect
+# unless your org has a self-hosted runner inside that network, or has otherwise
+# allowed GitHub's runner IP ranges through. Confirm that before relying on this.
+#
+# GitHub Actions cron is UTC only and does not adjust for daylight saving -- 15:00 UTC
+# is 7am Pacific Standard Time (winter); during Pacific Daylight Time (summer) this
+# actually fires at 8am Pacific. Adjust the cron expression twice a year, or accept
+# the one-hour drift, if exact wall-clock timing across DST matters.
+
+on:
+  schedule:
+    - cron: "0 15 * * *"
+  workflow_dispatch: {}  # lets you trigger it manually from the Actions tab, for testing
+
+jobs:
+  check-acm-updates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r padm_delivery/scripts/requirements.txt
+      - run: python padm_delivery/scripts/check_acm_updates.py
+        env:
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+          SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+          SNOWFLAKE_DATABASE: ${{ secrets.SNOWFLAKE_DATABASE }}
+          SNOWFLAKE_SCHEMA: ${{ secrets.SNOWFLAKE_SCHEMA }}
+          SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
