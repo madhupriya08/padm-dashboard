@@ -54,8 +54,9 @@ def _history_with_diffs(history, codes):
 
 def _campaign_level(session, campaign, definitions):
     st.subheader("Campaign-level assumptions")
-    # NBR is the fallback for Base NRR when no historical NRR cell exists -- without it, Base NRR
-    # (and everything downstream) has no value at all, since historical NRR isn't loaded yet.
+    # Unit Cost is the only campaign-level assumption -- CPP, NBR and Unwind Rate are entered per
+    # segment instead (Segment Viewer), so DM_PADM_ASSUMPTION_DEFINITION.CAMPAIGN_COLUMN is NULL
+    # for those three and this filter naturally leaves just Unit Cost.
     defs = definitions[definitions["CAMPAIGN_COLUMN"].notna()]
     current = repository.campaign_assumption_current(session, campaign["id"])
     version = int(current.iloc[0]["VERSION_NUMBER"]) if not current.empty else 0

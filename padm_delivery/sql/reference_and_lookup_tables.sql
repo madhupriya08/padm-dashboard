@@ -27,20 +27,23 @@ CREATE TABLE IF NOT EXISTS DM_PADM_ASSUMPTION_DEFINITION
     CONSTRAINT PK_PADM_ASSUMPTION_DEFINITION PRIMARY KEY (ASSUMPTION_CODE)
 );
 
--- Seed the 7 assumption definitions (CPP, Unit Cost, NBR, Unwind Rate + 3 segment-level rate adjustments).
+-- Seed the 7 assumption definitions. Unit Cost is the only one entered at the campaign level;
+-- CPP, NBR and Unwind Rate are segment-level only (CAMPAIGN_COLUMN = NULL keeps them off Campaign
+-- Assumptions' campaign-level form -- see schema_alters.sql for the catch-up UPDATE on an install
+-- that already seeded the old CAMPAIGN_SEGMENT values for these three).
 MERGE INTO DM_PADM_ASSUMPTION_DEFINITION AS T
 USING
 (
     SELECT * FROM VALUES
-      ('CPP',                              'CPP',                          'NUMBER', 'CURRENCY', 4, 0,    NULL, FALSE, 'CAMPAIGN_SEGMENT',  'CPP',       'CPP_OVERRIDE',
-       'BOTH',             10)
+      ('CPP',                              'CPP',                          'NUMBER', 'CURRENCY', 4, 0,    NULL, FALSE, 'SEGMENT',           NULL,        'CPP_OVERRIDE',
+       'SEGMENT_VIEWER',   10)
     , ('UNIT_COST',                        'Unit Cost',                    'NUMBER', 'CURRENCY', 2, 0,    NULL, FALSE, 'CAMPAIGN_SEGMENT',  'UNIT_COST', 'UNIT_COST_OVERRIDE',
        'BOTH',             20)
-    , ('NBR',                              'NBR',                          'NUMBER', 'FRACTION', 4, 0,    1,    FALSE, 'CAMPAIGN_SEGMENT',  'NBR',       'NBR_OVERRIDE',
-       'ASSUMPTIONS',      30)
+    , ('NBR',                              'NBR',                          'NUMBER', 'FRACTION', 4, 0,    1,    FALSE, 'SEGMENT',           NULL,        'NBR_OVERRIDE',
+       'SEGMENT_VIEWER',   30)
 
-    , ('UNWIND_RATE',                      'Unwind Rate',                  'NUMBER', 'PERCENT',  2, 0,    1,    FALSE, 'CAMPAIGN_SEGMENT',  'UNWIND_RATE', 'UNWIND_RATE_OVERRIDE',
-       'BOTH',             40)
+    , ('UNWIND_RATE',                      'Unwind Rate',                  'NUMBER', 'PERCENT',  2, 0,    1,    FALSE, 'SEGMENT',           NULL,        'UNWIND_RATE_OVERRIDE',
+       'SEGMENT_VIEWER',   40)
     , ('UNWIND_RATE_ADJUSTMENT',           'Unwind Rate Adjustment',       'NUMBER', 'PERCENT',  2, -1,   10,   TRUE,  'SEGMENT',           NULL,
        'UNWIND_RATE_ADJUSTMENT_OVERRIDE',  'SEGMENT_VIEWER',    50)
     , ('RATE_ADJUSTMENT',                  'Rate Adjustment',              'NUMBER', 'PERCENT',  2, -1,   10,   TRUE,  'SEGMENT',           NULL,

@@ -95,3 +95,11 @@ ALTER TABLE DM_PADM_SIGNATURE_PAGE_2_SNAPSHOT ADD COLUMN IF NOT EXISTS TIMES_MAI
 -- Watermark for the daily ACM-update check (acm_update_check.sql) -- the latest ACM
 -- LAST_MODIFIED_DATE seen for this campaign's offers as of the last check.
 ALTER TABLE DM_PADM_CAMPAIGN_1 ADD COLUMN IF NOT EXISTS SOURCE_LAST_MODIFIED_CHECKED TIMESTAMP_NTZ;
+
+-- Unit Cost is the only campaign-level assumption; CPP, NBR and Unwind Rate are segment-level
+-- only. reference_and_lookup_tables.sql's MERGE is insert-only, so an install that already seeded
+-- the old CAMPAIGN_SEGMENT/CAMPAIGN_COLUMN values for these three needs this catch-up UPDATE.
+UPDATE DM_PADM_ASSUMPTION_DEFINITION
+   SET ASSUMPTION_LEVEL = 'SEGMENT', CAMPAIGN_COLUMN = NULL, ENTERED_ON = 'SEGMENT_VIEWER',
+       UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP()
+ WHERE ASSUMPTION_CODE IN ('CPP', 'NBR', 'UNWIND_RATE') AND CAMPAIGN_COLUMN IS NOT NULL;
