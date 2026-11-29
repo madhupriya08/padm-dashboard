@@ -59,6 +59,7 @@ def _campaign_dict(row):
         "working_version": int(row["CURRENT_WORKING_VERSION_NUMBER"] or 1),
         "locked": row["STATUS"] == repository.READ_ONLY_STATUS,
         "activated": row["STATUS"] != "NEW",
+        "source_change_pending": bool(row["SOURCE_CHANGE_PENDING_FLAG"]),
     }
 
 
@@ -87,7 +88,7 @@ def render(session):
     found = repository.campaigns_for_month(session, reporting_month)
     if found.empty:
         st.info(f"No campaign exists for {MONTHS[reporting_month.month - 1]} {reporting_month.year} yet "
-                "-- create one on Campaign Creation.")
+                "-- create one on the Campaign tab.")
         return
 
     campaigns = [_campaign_dict(found.iloc[i]) for i in range(len(found))]
@@ -102,6 +103,11 @@ def render(session):
     else:
         st.caption(f"{campaign['name']} ({campaign['status']}) -- no Main/Remail sibling campaign "
                    "exists for this month yet.")
+    for c in campaigns:
+        if c["source_change_pending"]:
+            st.warning(f"{c['name']}: ACM source data changed since this campaign was activated. "
+                       "Use Reprocess on the Campaign tab to pull in the latest data.",
+                       icon=":material/sync_problem:")
     st.caption("ACM offer data in the Matrix Creation Tool's column order, plus Volume / Quantity / "
                "Owner-Approver -- carried forward from the previous campaign for a matching offer "
                "(by reservation code) until saved here. K/MM shorthand accepted (160k, 2.7mm, 165,000). "
@@ -124,10 +130,12 @@ def render(session):
 
     current = repository.pre_signature_detail(session, campaign_ids)
     if not current.empty:
+        last_saved_row = current.sort_values("CREATED_TS").iloc[-1]
+        st.caption(f"Last saved {last_saved_row['CREATED_TS']} by {last_saved_row['CREATED_BY']}.")
         # A prior save may have already left more than one IS_CURRENT row for the same offer --
         # keep the most recent so a read never hands back a Series where a scalar is expected.
         current = current.sort_values("CREATED_TS").drop_duplicates(
-            subset="CAMPAIGN_OFFER_ID", keep="last").drop(columns="CREATED_TS")
+            subset="CAMPAIGN_OFFER_ID", keep="last").drop(columns=["CREATED_TS", "CREATED_BY"])
     current_by_offer = current.set_index("CAMPAIGN_OFFER_ID") if not current.empty else current
 
     # Each active campaign has its own "previous campaign" (same type, prior month) -- look each up
@@ -254,3 +262,11 @@ def render(session):
             ]
             ui.run_action(SCOPE, lambda: repository.save_pre_signature_detail(
                 session, payload, reason.strip()))
+
+    with st.expander("Change audit (saves, and ACM refreshes picked up by the daily check)"):
+        changes = pd.concat(
+            [repository.change_history(session, cid) for cid in campaign_ids], ignore_index=True
+        ) if campaign_ids else pd.DataFrame()
+        if not changes.empty:
+            changes = changes.sort_values("CHANGED_AT", ascending=False)
+        st.dataframe(changes, hide_index=True) if not changes.empty else st.caption("No changes recorded yet.")

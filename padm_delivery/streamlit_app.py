@@ -19,7 +19,7 @@ from padm.tabs import (
 st.set_page_config(page_title="PADM Sign-Off Dashboard", page_icon=":material/fact_check:", layout="wide")
 
 TABS = [
-    ("Campaign Creation", ":material/add_box:", campaign_creation),
+    ("Campaign", ":material/add_box:", campaign_creation),
     ("Pre Signature Page", ":material/checklist:", pre_signature_page),
     ("Signature Page", ":material/description:", signature_page),
     ("Create Segment", ":material/group_add:", create_segment),

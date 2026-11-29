@@ -157,7 +157,7 @@ def _status_section(session, campaign):
 
 
 def render(session):
-    st.header("Campaign Creation")
+    st.header("Campaign")
     ui.show_flash(SCOPE)
     _discover_section(session)
     st.divider()

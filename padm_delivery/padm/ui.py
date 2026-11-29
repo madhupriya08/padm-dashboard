@@ -94,19 +94,19 @@ def header_bar(campaign):
         st.info("Approved - read only", icon=":material/lock:")
     if campaign["source_change_pending"]:
         st.warning("ACM source data changed since this campaign was activated. Use Reprocess on the "
-                    "Campaign Creation tab to pull in the latest data.", icon=":material/sync_problem:")
+                    "Campaign tab to pull in the latest data.", icon=":material/sync_problem:")
 
 
 def require_campaign(session, need_activation=True):
     """Gate for Tabs 2-7: returns the campaign (after drawing the header) or None."""
     campaign = campaign_context(session)
     if campaign is None:
-        st.info("Select or create a campaign on the **Campaign Creation** tab to unlock this tab.",
+        st.info("Select or create a campaign on the **Campaign** tab to unlock this tab.",
                 icon=":material/lock:")
         return None
     header_bar(campaign)
     if need_activation and not campaign["activated"]:
-        st.warning("This campaign is NEW: activate it on the Campaign Creation tab to snapshot its ACM offers.")
+        st.warning("This campaign is NEW: activate it on the Campaign tab to snapshot its ACM offers.")
         return None
     return campaign
 

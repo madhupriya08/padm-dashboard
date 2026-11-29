@@ -792,15 +792,15 @@ def signature_live_for_month(session, campaign_ids):
 
 def pre_signature_detail(session, campaign_ids):
     """Current Volume/Quantity/Owner-Approver for these campaigns' offers. campaign_ids: one or more
-    ids. CREATED_TS lets a caller pick the most recent row if more than one IS_CURRENT row ever
-    exists for the same offer."""
+    ids. CREATED_TS/CREATED_BY let a caller pick the most recent row (if more than one IS_CURRENT row
+    ever exists for the same offer) and show who saved it."""
     ids = list(campaign_ids)
     placeholders = ", ".join(["?"] * len(ids))
     return df(
         session,
         f"""
         SELECT CAMPAIGN_OFFER_ID, TOTAL_AVAILABLE_VOLUME, QUANTITY_PERCENTAGE, QUANTITY_UNITS,
-               OWNER_APPROVER, CREATED_TS
+               OWNER_APPROVER, CREATED_TS, CREATED_BY
         FROM {SCHEMA}.DM_PADM_PRE_SIGNATURE_DETAIL WHERE CAMPAIGN_ID IN ({placeholders}) AND IS_CURRENT = TRUE
         """,
         ids,
