@@ -94,8 +94,17 @@ def _campaign_level(session, campaign, definitions):
 # Segment-level assumptions are edited on Segment Viewer instead, not here.
 
 
+def _cde_upload_section():
+    st.divider()
+    st.subheader("CDE Upload")
+    st.info("In progress -- this will let you upload one raw Excel file with a sheet per segment "
+             "(each sheet tagged with its campaign and segment) and load every segment's CDE volume "
+             "for the campaign in one go, pivoted automatically. Until then, upload CDE volume one "
+             "segment at a time on the Segment Viewer tab.", icon=":material/upload_file:")
+
+
 def render(session):
-    st.header("Campaign Assumptions")
+    st.header("Assumptions and CDE Upload")
     campaign = ui.require_campaign(session)
     if campaign is None:
         return
@@ -108,3 +117,4 @@ def render(session):
         st.dataframe(definitions[["ASSUMPTION_LABEL", "ASSUMPTION_LEVEL", "DATA_TYPE", "DISPLAY_UNIT", "DECIMALS",
                                    "MIN_VALUE", "MAX_VALUE", "ALLOW_NEGATIVE", "ENTERED_ON"]], hide_index=True)
     _campaign_level(session, campaign, definitions)
+    _cde_upload_section()

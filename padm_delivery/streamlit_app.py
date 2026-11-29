@@ -23,7 +23,7 @@ TABS = [
     ("Pre Signature Page", ":material/checklist:", pre_signature_page),
     ("Signature Page", ":material/description:", signature_page),
     ("Create Segment", ":material/group_add:", create_segment),
-    ("Campaign Assumptions", ":material/tune:", campaign_assumptions),
+    ("Assumptions and CDE Upload", ":material/tune:", campaign_assumptions),
     ("Population Description", ":material/pie_chart:", population_description),
     ("Segment Viewer", ":material/table_view:", segment_viewer),
     ("Signature Page 2", ":material/task_alt:", signature_page_2),
