@@ -47,6 +47,23 @@ def _saved_quantity_display(saved_pct, saved_units):
     return _display_text(saved_units, ui.parse_volume, ui.format_volume)
 
 
+def _color_sections(segments, descriptions):
+    """One id per contiguous run of rows sharing the same Matrix color (ui.segment_color()) --
+    the color-coded "section" whose Volume is entered once, on its first row, and shared by every
+    row in it (matching the Matrix tool's merged-cell Volume column). Returns (section_id per row,
+    is_first_row_of_section per row)."""
+    ids, is_first, current_id, prev_color = [], [], -1, object()
+    for s, d in zip(segments, descriptions):
+        color = ui.segment_color(s, d)
+        new_section = color != prev_color
+        if new_section:
+            current_id += 1
+            prev_color = color
+        ids.append(current_id)
+        is_first.append(new_section)
+    return ids, is_first
+
+
 def _campaign_dict(row):
     """Same shape ui.campaign_context() returns, built from a campaigns_for_month() row instead
     of the session-state-active campaign."""
@@ -181,7 +198,8 @@ def render(session):
     editable_cols = {VOL_LABEL, QTY_LABEL, OWNER_LABEL}
     column_config = {
         VOL_LABEL: st.column_config.TextColumn(
-            VOL_LABEL, help="K/MM shorthand accepted (160k, 2.7mm, 165,000)."),
+            VOL_LABEL, help="Entered once per color-coded section, on its first row -- every "
+            "other row in that section shares it. K/MM shorthand accepted (160k, 2.7mm, 165,000)."),
         QTY_LABEL: st.column_config.TextColumn(
             QTY_LABEL, help="A value ending in % for a percentage of this row's Volume (e.g. 45%), "
             "or a plain number/K/MM for a flat amount (e.g. 160k)."),
@@ -201,17 +219,31 @@ def render(session):
             st.caption("No offers.")
             continue
 
+        # Volume is a color-section value, not a per-offer one -- blank it on every row but the
+        # first in each section (Streamlit's data_editor can't lock individual cells, only whole
+        # columns, so this is a display convention: whatever a non-first row shows is overridden
+        # below by its section's first-row value before anything is saved).
+        section_ids, first_in_section = _color_sections(
+            type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index)),
+            type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index)),
+        )
+        type_frame = type_frame.copy()
+        type_frame.loc[[i for i in type_rows.index if not first_in_section[i]], VOL_LABEL] = ""
+
         edited = st.data_editor(
             type_frame, hide_index=True, use_container_width=True,
             disabled=[col for col in type_frame.columns if col not in editable_cols],
             column_config=column_config, key=f"psp_editor_{c['id']}",
         )
 
+        section_volume = {section_ids[i]: ui.num(edited.loc[i, VOL_LABEL])
+                           for i in type_rows.index if first_in_section[i]}
+
         final_pct = pd.Series(index=type_rows.index, dtype=object)
         final_units = pd.Series(index=type_rows.index, dtype=object)
         over_allocated_errors = []
         for i in type_rows.index:
-            volume = ui.num(edited.loc[i, VOL_LABEL])
+            volume = section_volume.get(section_ids[i])
             qty_text = _text(edited.loc[i, QTY_LABEL])
             if qty_text == "":
                 continue
@@ -255,7 +287,7 @@ def render(session):
             payload.append({
                 "CAMPAIGN_ID": type_rows.loc[i, "CAMPAIGN_ID"],
                 "CAMPAIGN_OFFER_ID": type_rows.loc[i, "CAMPAIGN_OFFER_ID"],
-                "TOTAL_AVAILABLE_VOLUME": ui.num(edited.loc[i, VOL_LABEL]),
+                "TOTAL_AVAILABLE_VOLUME": section_volume.get(section_ids[i]),
                 "QUANTITY_PERCENTAGE": final_pct.loc[i] if pd.notna(final_pct.loc[i]) else None,
                 "QUANTITY_UNITS": final_units.loc[i] if pd.notna(final_units.loc[i]) else
                     (_text(edited.loc[i, QTY_LABEL]) or None),
