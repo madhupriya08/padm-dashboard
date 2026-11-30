@@ -1,5 +1,7 @@
 """Campaign (Tab 1): discovery from ACM, activation/reprocessing, status workflow, and the
-month-scoped reads Pre Signature Page uses independently of the session's active campaign."""
+month-scoped reads Pre Signature Page uses independently of the session's active campaign.
+Direct SQL throughout -- see docs/PADM_ARCHITECTURE_REFERENCE.md for the
+stored-procedure-to-function mapping."""
 
 import uuid
 
@@ -276,10 +278,8 @@ def _insert_source_snapshot(session, binds):
 
 def activate_campaign(session, campaign_id, reason):
     """Snapshots ACM offers into DM_PADM_CAMPAIGN_OFFER for this campaign (NEW -> DRAFT), or
-    refreshes an already-activated campaign when new ACM data exists. Direct SQL/Python --
-    previously SP_PADM_ACTIVATE_CAMPAIGN (no longer called -- see docs/PADM_ARCHITECTURE_REFERENCE.md
-    section 5 for what it did; sql/drop_unused_procedures.sql drops it from the database); same
-    validations, same tables written, same one-transaction atomicity."""
+    refreshes an already-activated campaign when new ACM data exists. One transaction, validated
+    and rolled back on a count mismatch."""
     if not reason or not reason.strip():
         return campaign_id, "Change Reason is required."
 
@@ -673,9 +673,9 @@ def create_and_activate_campaign(session, reporting_month, campaign_type, reason
 
 
 def transition_status(session, campaign_id, to_status, reason, comment=None):
-    """Direct SQL -- previously SP_PADM_TRANSITION_CAMPAIGN_STATUS (no longer called -- see docs/PADM_ARCHITECTURE_REFERENCE.md section 5 for what it did; sql/drop_unused_procedures.sql drops it from the database). Same validations, same tables written, same allowed transitions:
-    DRAFT/IN_PROGRESS -> IN_PROGRESS, PENDING_APPROVAL -> APPROVED/REJECTED (REJECTED immediately
-    bounces to DRAFT, same as before -- REJECTED is never a resting STATUS value)."""
+    """Allowed transitions: DRAFT/IN_PROGRESS -> IN_PROGRESS, PENDING_APPROVAL ->
+    APPROVED/REJECTED. REJECTED bounces straight back to DRAFT -- it's never a resting
+    STATUS value, only a workflow-event label."""
     to_status = (to_status or "").strip().upper()
     if not reason or not reason.strip():
         raise ProcedureError("Change Reason is required.")
