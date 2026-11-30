@@ -4,7 +4,7 @@ driven like the rest). Saved per segment via repository.save_segment_cpp_overrid
 
 import streamlit as st
 
-from padm import repository, ui
+from padm import repository, ui, validation
 
 SCOPE = "signature_page"
 
@@ -13,6 +13,13 @@ def _cpp_section(session, campaign, rows):
     segments = rows[rows["SEGMENT_ID"].notna()].drop_duplicates(subset="SEGMENT_ID")
     if segments.empty:
         return
+    definitions = repository.assumption_definitions(session)
+    cpp_def = definitions[definitions["ASSUMPTION_CODE"] == "CPP"]
+    if cpp_def.empty:
+        st.error("CPP isn't defined in DM_PADM_ASSUMPTION_DEFINITION -- can't validate input.")
+        return
+    cpp_def = cpp_def.iloc[0]
+
     st.subheader("CPP (manual input)")
     st.caption("Entered per segment, directly on this page -- falls back to the calculated value "
                "(from assumptions/ACM) until set here.")
@@ -22,11 +29,23 @@ def _cpp_section(session, campaign, rows):
     edited = st.data_editor(
         frame.drop(columns="SEGMENT_ID"), hide_index=True, use_container_width=True,
         disabled=campaign["locked"], column_config={
-            "CPP ($)": st.column_config.NumberColumn("CPP ($)", min_value=0, format="$%.4f"),
+            "CPP ($)": st.column_config.NumberColumn("CPP ($)", format="$%.4f"),
         }, key=f"sp_cpp_editor_{campaign['id']}",
     )
+
+    errors = []
+    for i in frame.index:
+        value = edited.loc[i, "CPP ($)"]
+        if value == frame.loc[i, "CPP ($)"]:
+            continue
+        error = validation.validate(cpp_def, value)
+        if error:
+            errors.append(f"{frame.loc[i, 'Segment']}: {error}")
+    for error in errors:
+        st.error(error)
+
     if st.button("Save CPP", type="primary", icon=":material/save:",
-                  disabled=campaign["locked"], key=f"sp_cpp_save_{campaign['id']}"):
+                  disabled=campaign["locked"] or bool(errors), key=f"sp_cpp_save_{campaign['id']}"):
         if ui.require_reason(reason):
             def save():
                 for i in frame.index:
