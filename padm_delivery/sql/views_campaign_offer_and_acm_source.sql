@@ -1,12 +1,9 @@
--- Idempotent -- safe to re-run.
 USE DATABASE DB_RISK;
 USE SCHEMA RISK_SBX;
 
--- New credit bureau columns on the campaign offer table, read by the two views below.
 ALTER TABLE DM_PADM_CAMPAIGN_OFFER ADD COLUMN IF NOT EXISTS CREDIT_BUREAU_MODEL VARCHAR(16777216);
 ALTER TABLE DM_PADM_CAMPAIGN_OFFER ADD COLUMN IF NOT EXISTS CREDIT_BUREAU_SCORE VARCHAR(16777216);
 
--- Current (IS_CURRENT) snapshotted offer per campaign.
 CREATE OR REPLACE VIEW VW_PADM_CAMPAIGN_OFFER_CURRENT(
     CAMPAIGN_OFFER_ID,
     CAMPAIGN_ID,
@@ -56,7 +53,6 @@ INNER JOIN DM_PADM_CAMPAIGN_SOURCE_VERSION AS S
    AND S.IS_CURRENT = TRUE
 WHERE O.IS_CURRENT = TRUE;
 
--- Current CDE grid volume per (campaign, segment, tier, times-mailed bucket).
 CREATE OR REPLACE VIEW VW_PADM_CDE_GRID_CURRENT AS
 SELECT
       D.CAMPAIGN_ID
@@ -79,7 +75,6 @@ GROUP BY
     , B.CDE_LOAD_BATCH_ID
     , B.VERSION_NUMBER;
 
--- Current selection-percentage working set.
 CREATE OR REPLACE VIEW VW_PADM_SELECTION_CURRENT AS
 SELECT
       CAMPAIGN_ID
@@ -94,9 +89,6 @@ SELECT
     , UPDATED_TS
 FROM DM_PADM_SELECTION_WORKING;
 
--- Eligible ACM campaign candidates (Main/Remail) per reporting month -- backs Campaign Creation's
--- "Search for a campaign". Mandatory filters: channel = Mail, status = Active, not removed,
--- group code in PADM/MAP/PAREMAIL, program code not starting with W, reservation code <= 6 chars.
 CREATE OR REPLACE VIEW VW_PADM_ACM_CAMPAIGN_CANDIDATE
 AS
 
@@ -304,9 +296,6 @@ SELECT
 
 FROM CAMPAIGN_GRAIN;
 
--- Raw ACM offer source, same mandatory filters as above plus a left-joined program match
--- (annual fee / network) -- backs Campaign Creation's offer preview and the Matrix-style column
--- set on Pre Signature Page.
 CREATE OR REPLACE VIEW
     VW_PADM_ACM_OFFER_SOURCE
 AS

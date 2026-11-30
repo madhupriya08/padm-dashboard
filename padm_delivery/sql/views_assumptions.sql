@@ -1,8 +1,6 @@
--- Idempotent -- safe to re-run.
 USE DATABASE DB_RISK;
 USE SCHEMA RISK_SBX;
 
--- Current (IS_CURRENT) row per campaign-level assumption version.
 CREATE OR REPLACE VIEW VW_PADM_CAMPAIGN_ASSUMPTION_CURRENT AS
 SELECT
       CAMPAIGN_ASSUMPTION_VERSION_ID
@@ -21,7 +19,6 @@ SELECT
 FROM DM_PADM_CAMPAIGN_ASSUMPTION_VERSION
 WHERE IS_CURRENT = TRUE;
 
--- Current (IS_CURRENT) row per segment-level assumption override version.
 CREATE OR REPLACE VIEW VW_PADM_SEGMENT_ASSUMPTION_CURRENT AS
 SELECT
       SEGMENT_ASSUMPTION_VERSION_ID
@@ -41,7 +38,6 @@ SELECT
 FROM DM_PADM_SEGMENT_ASSUMPTION_VERSION
 WHERE IS_CURRENT = TRUE;
 
--- Effective assumption per (campaign, segment): segment-level override if set, else the campaign-level value.
 CREATE OR REPLACE VIEW VW_PADM_EFFECTIVE_ASSUMPTION AS
 SELECT
       CS.CAMPAIGN_ID

@@ -1,9 +1,6 @@
--- Idempotent -- safe to re-run.
 USE DATABASE DB_RISK;
 USE SCHEMA RISK_SBX;
 
--- Catalog of every assumption field (CPP, Unit Cost, NBR, Unwind Rate, ...), campaign- or
--- segment-level, used to drive Campaign Assumptions / Segment Viewer's input forms.
 CREATE TABLE IF NOT EXISTS DM_PADM_ASSUMPTION_DEFINITION
 (
     ASSUMPTION_CODE VARCHAR NOT NULL,
@@ -27,10 +24,6 @@ CREATE TABLE IF NOT EXISTS DM_PADM_ASSUMPTION_DEFINITION
     CONSTRAINT PK_PADM_ASSUMPTION_DEFINITION PRIMARY KEY (ASSUMPTION_CODE)
 );
 
--- Seed the 7 assumption definitions. Unit Cost is the only one entered at the campaign level;
--- CPP, NBR and Unwind Rate are segment-level only (CAMPAIGN_COLUMN = NULL keeps them off Campaign
--- Assumptions' campaign-level form -- see schema_alters.sql for the catch-up UPDATE on an install
--- that already seeded the old CAMPAIGN_SEGMENT values for these three).
 MERGE INTO DM_PADM_ASSUMPTION_DEFINITION AS T
 USING
 (
@@ -61,7 +54,6 @@ VALUES
     (S.ASSUMPTION_CODE, S.ASSUMPTION_LABEL, S.DATA_TYPE, S.DISPLAY_UNIT, S.DECIMALS, S.MIN_VALUE, S.MAX_VALUE, S.ALLOW_NEGATIVE,
      S.ASSUMPTION_LEVEL, S.CAMPAIGN_COLUMN, S.SEGMENT_COLUMN, S.ENTERED_ON, S.DISPLAY_SEQUENCE);
 
--- Maps an ACM segment name to PROSPECTING vs. RETARGETING.
 CREATE TABLE IF NOT EXISTS DM_PADM_PROSPECT_TYPE_RULE
 (
     ACM_SEGMENT_NAME VARCHAR NOT NULL,
@@ -74,7 +66,6 @@ CREATE TABLE IF NOT EXISTS DM_PADM_PROSPECT_TYPE_RULE
     CONSTRAINT PK_PADM_PROSPECT_TYPE_RULE PRIMARY KEY (ACM_SEGMENT_NAME)
 );
 
--- Seed the known retargeting segment names; everything else defaults to PROSPECTING ('*').
 MERGE INTO DM_PADM_PROSPECT_TYPE_RULE AS T
 USING
 (
@@ -88,8 +79,6 @@ USING
 ON T.ACM_SEGMENT_NAME = S.ACM_SEGMENT_NAME
 WHEN NOT MATCHED THEN INSERT (ACM_SEGMENT_NAME, PROSPECT_TYPE) VALUES (S.ACM_SEGMENT_NAME, S.PROSPECT_TYPE);
 
--- Who can open the dashboard (checked against CURRENT_USER() in streamlit_app.py). Seeded empty
--- here -- see dashboard_access.sql for the actual emails.
 CREATE TABLE IF NOT EXISTS DM_PADM_DASHBOARD_ACCESS
 (
     EMAIL VARCHAR NOT NULL,
@@ -99,7 +88,6 @@ CREATE TABLE IF NOT EXISTS DM_PADM_DASHBOARD_ACCESS
     CONSTRAINT PK_PADM_DASHBOARD_ACCESS PRIMARY KEY (EMAIL)
 );
 
--- Historical mailfile cell quantities, used to backfill segment/assumption history.
 CREATE TABLE IF NOT EXISTS DM_PADM_MAILFILE_CELL
 (
     MAILFILE_CELL_ID VARCHAR NOT NULL,

@@ -1,9 +1,6 @@
--- Idempotent -- safe to re-run.
 USE DATABASE DB_RISK;
 USE SCHEMA RISK_SBX;
 
--- Offer x segment x population grain: assembles quantity/boards/CPA/costs from either a completed
--- calculation run or, if none exists yet, directly from assumptions and base mailfile quantity.
 CREATE OR REPLACE VIEW VW_PADM_SIGNATURE_PAGE_ALL AS
 WITH SEGMENT_GROUP AS
 (
@@ -217,9 +214,6 @@ SELECT
     , TIMES_MAILED_9_PLUS_COUNT / TIMES_MAILED_TOTAL AS TIMES_MAILED_9_PLUS_PERCENTAGE
 FROM FIGURES_3 AS F;
 
--- Offer-grain live signature page (the canonical, confirmed-fixed version -- Pre Signature Page
--- and Signature Page both read this). Grouped by segment as well as offer, so an offer allocated
--- to more than one segment legitimately returns more than one row.
 CREATE OR REPLACE VIEW VW_PADM_SIGNATURE_PAGE_LIVE AS
 WITH TIMES_MAILED_0 AS (
     SELECT CAMPAIGN_OFFER_ID,
@@ -256,8 +250,6 @@ SELECT
     SUM(C.SELECTED_QUANTITY)                                                     AS QUANTITY,
     SUM(C.SELECTED_QUANTITY * C.SELECTED_NRR) / NULLIF(SUM(C.SELECTED_QUANTITY), 0) AS NBR,
     SUM(C.BOOKED_PRE_UNWIND_SELECTED)                                            AS BOARDS,
-    -- CPP is a manual input on Signature Page (per the sign-off proposal), not a derived value --
-    -- MAX(SA.CPP_OVERRIDE) wins when set; otherwise falls back to the calculation engine's CPP.
     COALESCE(MAX(SA.CPP_OVERRIDE),
              SUM(C.SELECTED_QUANTITY * C.EFFECTIVE_CPP) / NULLIF(SUM(C.SELECTED_QUANTITY), 0))     AS CPP,
     COALESCE(MAX(SA.UNIT_COST_OVERRIDE), MAX(CAS.UNIT_COST))                     AS UNIT_COST,
@@ -284,8 +276,6 @@ GROUP BY O.CAMPAIGN_ID, O.CAMPAIGN_OFFER_ID, A.SEGMENT_ID, A.POPULATION_DESCRIPT
          SRC.NRM, SRC.ANNUAL_FEE_YR1, P.ANNUAL_FEE_YR1, SRC.ANNUAL_FEE_YR2, P.ANNUAL_FEE_YR2, O.PROMO_CODE,
          O.APPROVAL_CODE, O.UNDERWRITING_FLAG, O.PROSPECT_TYPE, O.PRINT_VENDOR_ID, T0.TIMES_MAILED_0_PERCENTAGE;
 
--- Dropdown source values (credit bureau model/score, CRS model/score, annual fee, network) from
--- the last 60 days of ACM offers, used by Create Segment's dropdowns.
 CREATE OR REPLACE VIEW VW_PADM_SEGMENT_DROPDOWN_60D AS
 WITH RECENT AS
 (
@@ -306,5 +296,4 @@ FROM
     UNION ALL SELECT 'CRS_SCORE', TO_VARCHAR(PROSPECT_CRS_SCORE) FROM RECENT
     UNION ALL SELECT 'ANNUAL_FEE', PROGRAM_ANNUAL_FEE FROM RECENT
     UNION ALL SELECT 'NETWORK', PROGRAM_NETWORK FROM RECENT
-    -- RESPONSE_MODEL_TYPE not added: no raw ACM column backs it yet.
 ) AS ALL_FIELDS;

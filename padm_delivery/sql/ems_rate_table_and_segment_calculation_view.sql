@@ -1,9 +1,6 @@
--- Idempotent -- safe to re-run.
 USE DATABASE DB_RISK;
 USE SCHEMA RISK_SBX;
 
--- EMS reduction rate, versioned per (campaign, segment, tier, times-mailed bucket), with
--- segment-level and campaign-level fallback rows (all three nullable by design).
 CREATE TABLE IF NOT EXISTS DM_PADM_EMS_RATE_VERSION
 (
     EMS_RATE_VERSION_ID VARCHAR NOT NULL,
@@ -23,8 +20,6 @@ CREATE TABLE IF NOT EXISTS DM_PADM_EMS_RATE_VERSION
     CONSTRAINT PK_PADM_EMS_RATE_VERSION PRIMARY KEY (EMS_RATE_VERSION_ID)
 );
 
--- Segment-level calculation grid: CDE volume x EMS reduction x NBR/unwind/CPP/unit-cost
--- assumptions -> selected quantity, pre/post-unwind CPA, booking cost, expected unwinds.
 CREATE OR REPLACE VIEW VW_PADM_SEGMENT_CALCULATION_CURRENT AS
 WITH GRID AS
 (
@@ -82,7 +77,6 @@ WITH GRID AS
 ),
 HISTORY AS
 (
-    -- No per-cell NRR/unwind history pipeline exists yet, so BASE_NRR/HISTORICAL_UNWIND_RATE fall back to the campaign/segment assumption.
     SELECT
           G.*
         , G.ASSUMED_NBR AS BASE_NRR

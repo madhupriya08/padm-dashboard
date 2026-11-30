@@ -1,13 +1,10 @@
--- Run once only -- NOT idempotent. Do not re-run (it re-inserts/re-links rows that already exist).
 USE DATABASE DB_RISK;
 USE SCHEMA RISK_SBX;
 
--- Fix: CPP should be a campaign+segment assumption, not campaign-only.
 UPDATE DM_PADM_ASSUMPTION_DEFINITION
 SET ASSUMPTION_LEVEL = 'CAMPAIGN_SEGMENT', UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP()
 WHERE ASSUMPTION_CODE = 'CPP';
 
--- Sync: seed DM_PADM_SEGMENT_1 from the governed mailfile-derived candidate segments.
 MERGE INTO DM_PADM_SEGMENT_1 AS T
 USING (
     SELECT SUGGESTED_SEGMENT_NAME AS SEGMENT_NAME, SOURCE AS SOURCE_NAME,
@@ -34,10 +31,8 @@ WHEN NOT MATCHED THEN INSERT (
     S.RISK_SCORE_TYPE, S.MAIL_REMAIL, TRUE, CURRENT_DATE(), 1
 );
 
--- Validation: row count after the segment sync above.
 SELECT COUNT(*) AS segment_master_rows FROM DM_PADM_SEGMENT_1 WHERE ACTIVE_FLAG = TRUE;
 
--- Links every active campaign to every active governed segment that it isn't already linked to.
 INSERT INTO DM_PADM_CAMPAIGN_SEGMENT_1
     (CAMPAIGN_SEGMENT_ID, CAMPAIGN_ID, SEGMENT_ID, WORKING_VERSION_NUMBER, SEGMENT_STATUS,
      INITIALIZATION_METHOD, IS_CURRENT, CHANGE_REASON, ROW_VERSION)
@@ -49,5 +44,4 @@ WHERE S.ACTIVE_FLAG = TRUE
   AND NOT EXISTS (SELECT 1 FROM DM_PADM_CAMPAIGN_SEGMENT_1 CS
                   WHERE CS.CAMPAIGN_ID = C.CAMPAIGN_ID AND CS.SEGMENT_ID = S.SEGMENT_ID AND CS.IS_CURRENT = TRUE);
 
--- Validation: row count after the campaign/segment linking above.
 SELECT COUNT(*) AS campaign_segment_links FROM DM_PADM_CAMPAIGN_SEGMENT_1 WHERE IS_CURRENT = TRUE;
