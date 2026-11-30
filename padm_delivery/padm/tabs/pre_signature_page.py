@@ -171,13 +171,6 @@ def render(session):
     frame = pd.DataFrame(index=rows.index)
     for source, label in ui.MATRIX_COLUMNS:
         frame[label] = _matrix_source(source)
-    # Matrix segment color as an emoji square, since the editable grid can't show real cell colors.
-    if "Segment" in frame.columns:
-        def _segment_cell(s, d):
-            emoji = ui.segment_color_emoji(s, d)
-            return (f"{emoji} " if emoji else "") + _text(s)
-        frame["Segment"] = [_segment_cell(s, d) for s, d in
-                             zip(rows.get("ACM_SEGMENT", ""), rows.get("SEGMENT_DESCRIPTION", ""))]
     frame[VOL_LABEL] = saved["TOTAL_AVAILABLE_VOLUME"].map(ui.format_volume)
     frame[QTY_LABEL] = [_saved_quantity_display(saved.loc[i, "QUANTITY_PERCENTAGE"],
                                                  saved.loc[i, "QUANTITY_UNITS"]) for i in rows.index]
