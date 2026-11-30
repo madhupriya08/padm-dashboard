@@ -125,20 +125,28 @@ def _campaign_list(session):
     shown = filtered.drop(columns=["CAMPAIGN_ID", "SOURCE_MIN_MAIL_DATE", "SOURCE_MAX_MAIL_DATE"]) \
         .rename(columns={"CURRENT_WORKING_VERSION_NUMBER": "VERSION"})
     event = st.dataframe(ui.style_status_column(shown), hide_index=True, on_select="rerun",
-                          selection_mode="multi-row", key="cc_campaigns")
+                          selection_mode="single-row", key="cc_campaigns")
     selected = event.selection.rows if event and event.selection else []
-
-    if len(selected) == 1:
+    if selected:
         campaign_id = filtered.iloc[selected[0]]["CAMPAIGN_ID"]
         if st.session_state.get(ui.CAMPAIGN_KEY) != campaign_id:
             st.session_state[ui.CAMPAIGN_KEY] = campaign_id
             st.rerun()
-    elif len(selected) > 1:
-        selected_rows = filtered.iloc[selected]
-        activatable = selected_rows[selected_rows["STATUS"] == "NEW"]
-        st.caption(f"{len(selected)} campaign(s) selected -- {len(activatable)} are NEW and "
-                   "eligible to activate together.")
-        if not activatable.empty:
+
+    # A separate multiselect, not the dataframe's own row selection, since multi-row selection
+    # needs a newer st.dataframe than this Streamlit runtime has -- it silently falls back to
+    # single-row, which looked like "multi-select isn't working." This widget has been supported
+    # since early Streamlit and doesn't depend on that.
+    new_campaigns = filtered[filtered["STATUS"] == "NEW"]
+    if not new_campaigns.empty:
+        st.caption("Select NEW campaigns below to activate several at once.")
+        options = list(new_campaigns.index)
+        chosen = st.multiselect(
+            "Campaigns to activate together", options, key="cc_bulk_select",
+            format_func=lambda i: new_campaigns.loc[i, "CAMPAIGN_DISPLAY_NAME"],
+        )
+        if chosen:
+            activatable = new_campaigns.loc[chosen]
             with st.container(horizontal=True, vertical_alignment="bottom"):
                 reason = ui.reason_input("cc_bulk_activate_reason")
                 if st.button(f"Activate {len(activatable)} selected", type="primary",
