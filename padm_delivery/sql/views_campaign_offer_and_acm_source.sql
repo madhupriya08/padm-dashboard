@@ -170,7 +170,7 @@ WITH ELIGIBLE_OFFER AS
             TRIM(
                 O.CAMPAIGN_OFFER_STATUS
             )
-        ) = 'ACTIVE'
+        ) IN ('ACTIVE', 'WORKING')
 
       AND COALESCE(
             O.CAMPAIGN_OFFER_REMOVED_FLAG,
@@ -491,7 +491,7 @@ WHERE O.CAMPAIGN_GROUP_MAIL_DATE IS NOT NULL
         TRIM(
             O.CAMPAIGN_OFFER_STATUS
         )
-    ) = 'ACTIVE'
+    ) IN ('ACTIVE', 'WORKING')
 
   AND COALESCE(
         O.CAMPAIGN_OFFER_REMOVED_FLAG,

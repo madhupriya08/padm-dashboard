@@ -43,6 +43,14 @@ conflicts / ambiguities" at the end rather than filled in.
   - `campaign_type_channel_type = 'Mail'`
   - `campaign_offer_Status = 'Active'`
   [`Sgn-off_proposal.pdf`, "Create Campaign" step 2a-2d]
+  **Overridden 2026-11-30**: live ACM data shows every future month's offers sit at
+  `CAMPAIGN_OFFER_STATUS = 'Working'` until shortly before mail date, when they flip to `'Active'`
+  (confirmed by comparing Nov/Dec 2026 -- `Active`/`Removed` -- against Jan/Feb/Mar 2027 -- all
+  `Working`/`Removed`, no `Active` rows at all). Requiring the literal `'Active'` value blocks PADM
+  for the entire planning window before a campaign goes live, which is exactly when segment
+  allocation and sign-off are supposed to happen. The filter now accepts `'Active'` OR `'Working'`
+  (`Removed` and any other value stay excluded) -- see `VW_PADM_ACM_CAMPAIGN_CANDIDATE` and
+  `VW_PADM_ACM_OFFER_SOURCE` in `sql/views_campaign_offer_and_acm_source.sql`.
 - "Group offers based on" -- **the grouping key itself was cut off / not captured** in this read; see
   conflicts section.
 - Grouping/Segmentation Creation dropdowns, all **sourced from distinct values where

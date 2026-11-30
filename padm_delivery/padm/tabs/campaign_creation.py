@@ -25,7 +25,8 @@ def _picker():
 def _discover_section(session):
     st.subheader("Search for a campaign")
     st.caption("Mandatory ACM filters: program code not starting with W, reservation code ≤ 6 characters, "
-               "channel = Mail, offer status = Active. Month/year come from CAMPAIGN_GROUP_MAIL_DATE. "
+               "channel = Mail, offer status = Active or Working (not Removed). Month/year come from "
+               "CAMPAIGN_GROUP_MAIL_DATE. "
                "Main and Remail for the chosen month are searched and created together.")
     reporting_month = _picker()
 

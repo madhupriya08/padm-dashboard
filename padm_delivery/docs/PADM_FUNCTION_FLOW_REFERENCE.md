@@ -606,7 +606,10 @@ selector — both `MAIN` and `REMAIL` are searched and (if missing) created in t
      ACM actually has for that (month, type), through `VW_PADM_ACM_CAMPAIGN_CANDIDATE` /
      `VW_PADM_ACM_OFFER_SOURCE` — both views already apply the mandatory ACM filters (program
      code not starting with `W`, reservation code ≤ 6 characters, channel = Mail, offer status =
-     Active).
+     Active or Working). The offer-status check originally required the literal value `Active`
+     (per the sign-off proposal); widened 2026-11-30 to also accept `Working`, the status every
+     future month's offers sit at until shortly before mail date -- see
+     `docs/SOURCE_OF_TRUTH_REQUIREMENTS.md` for the live-data evidence behind that override.
 2. User clicks **Create Campaign(s)** (reason required). For each type still missing a row:
    - If ACM has no candidate/offers yet, `repository.create_manual_campaign()` inserts a bare
      `STATUS = 'NEW'` shell — a single, un-transacted `INSERT`.
