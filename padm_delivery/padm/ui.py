@@ -47,6 +47,19 @@ def style_status_column(frame, status_col="STATUS"):
         return [f"background-color: {color}" if col == status_col and color else "" for col in frame.columns]
     return frame.style.apply(row_style, axis=1)
 
+
+def style_segment_rows(frame, segments, descriptions=None):
+    """Styler that colors every row's full background by its Matrix-tool segment color
+    (segment_color()) -- the real per-row background coloring Excel shows. For a read-only
+    reference table placed next to an editable grid, since st.data_editor can't render per-cell
+    colors itself."""
+    descriptions = descriptions if descriptions is not None else [""] * len(segments)
+    color_by_index = dict(zip(frame.index, (segment_color(s, d) for s, d in zip(segments, descriptions))))
+    def row_style(row):
+        color = color_by_index.get(row.name)
+        return [f"background-color: {color}" if color else "" for _ in frame.columns]
+    return frame.style.apply(row_style, axis=1)
+
 # ---------------------------------------------------------------------------
 # Campaign context + header (spec 1.2)
 # ---------------------------------------------------------------------------

@@ -208,6 +208,14 @@ def render(session):
             st.caption("No offers.")
             continue
 
+        st.caption("Color reference (read-only, matches the Matrix Creation Tool's segment coloring). "
+                   "Edit Volume / Quantity / Owner-Approver in the table below it.")
+        st.dataframe(
+            ui.style_segment_rows(type_frame, type_rows.get("ACM_SEGMENT", ""),
+                                   type_rows.get("SEGMENT_DESCRIPTION", "")),
+            hide_index=True, use_container_width=True, key=f"psp_colors_{c['id']}",
+        )
+
         edited = st.data_editor(
             type_frame, hide_index=True, use_container_width=True,
             disabled=[col for col in type_frame.columns if col not in editable_cols],
@@ -275,7 +283,10 @@ def render(session):
             ui.run_action(SCOPE, lambda: repository.save_pre_signature_detail(
                 session, payload, reason.strip()))
 
-    with st.expander("Change audit (saves, and ACM refreshes picked up by the daily check)"):
+    # expanded=True: a collapsed expander re-closes on every rerun (Streamlit has no memory of
+    # whether the user had it open), which looked exactly like "saving doesn't update the audit"
+    # when really the data was fresh but the expander had just snapped shut.
+    with st.expander("Change audit (saves, and ACM refreshes picked up by the daily check)", expanded=True):
         changes = pd.concat(
             [repository.change_history(session, cid) for cid in campaign_ids], ignore_index=True
         ) if campaign_ids else pd.DataFrame()
