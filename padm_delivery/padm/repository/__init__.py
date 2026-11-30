@@ -1,4 +1,4 @@
-from ._shared import READ_ONLY_STATUS, STALE_MESSAGE, _assert_editable, _change_event, _values, current_user
+from ._shared import READ_ONLY_STATUS, STALE_MESSAGE, _assert_editable, _change_event, _values
 
 from .campaign import (
     _ACM_TYPE_FILTER,

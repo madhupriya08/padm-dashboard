@@ -11,10 +11,6 @@ def _values(row_count, column_count):
     return ", ".join([row] * row_count)
 
 
-def current_user(session):
-    return session.sql("SELECT CURRENT_USER()").collect()[0][0]
-
-
 def _assert_editable(session, campaign_id):
     rows = session.sql(f"SELECT STATUS FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
                         params=[campaign_id]).collect()
