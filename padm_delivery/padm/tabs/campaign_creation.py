@@ -89,24 +89,67 @@ def _discover_section(session):
                 )
 
 
+def _bulk_activate(session, rows, reason):
+    results = []
+    for _, row in rows.iterrows():
+        try:
+            _, message = repository.activate_campaign(session, row["CAMPAIGN_ID"], reason)
+        except Exception as exc:
+            message = f"ERROR: {exc}"
+        results.append(f"{row['CAMPAIGN_DISPLAY_NAME']}: {message}")
+    return results
+
+
 def _campaign_list(session):
     st.subheader("Existing campaigns")
     campaigns = repository.campaigns(session)
     if campaigns.empty:
         st.caption("No campaigns yet.")
         return
-    shown = campaigns.drop(columns=["CAMPAIGN_ID", "SOURCE_MIN_MAIL_DATE", "SOURCE_MAX_MAIL_DATE"]) \
+
+    years = sorted({d.year for d in campaigns["REPORTING_MONTH"]}, reverse=True)
+    statuses = sorted(campaigns["STATUS"].unique())
+    c1, c2 = st.columns(2)
+    year_filter = c1.selectbox("Filter by year", ["All"] + years, key="cc_list_year")
+    status_filter = c2.selectbox("Filter by status", ["All"] + statuses, key="cc_list_status")
+    filtered = campaigns
+    if year_filter != "All":
+        filtered = filtered[filtered["REPORTING_MONTH"].apply(lambda d: d.year) == year_filter]
+    if status_filter != "All":
+        filtered = filtered[filtered["STATUS"] == status_filter]
+    if filtered.empty:
+        st.caption("No campaigns match this filter.")
+        return
+    filtered = filtered.reset_index(drop=True)
+
+    shown = filtered.drop(columns=["CAMPAIGN_ID", "SOURCE_MIN_MAIL_DATE", "SOURCE_MAX_MAIL_DATE"]) \
         .rename(columns={"CURRENT_WORKING_VERSION_NUMBER": "VERSION"})
     event = st.dataframe(ui.style_status_column(shown), hide_index=True, on_select="rerun",
-                          selection_mode="single-row", key="cc_campaigns")
+                          selection_mode="multi-row", key="cc_campaigns")
     selected = event.selection.rows if event and event.selection else []
-    if selected:
-        campaign_id = campaigns.iloc[selected[0]]["CAMPAIGN_ID"]
+
+    if len(selected) == 1:
+        campaign_id = filtered.iloc[selected[0]]["CAMPAIGN_ID"]
         if st.session_state.get(ui.CAMPAIGN_KEY) != campaign_id:
             st.session_state[ui.CAMPAIGN_KEY] = campaign_id
             st.rerun()
+    elif len(selected) > 1:
+        selected_rows = filtered.iloc[selected]
+        activatable = selected_rows[selected_rows["STATUS"] == "NEW"]
+        st.caption(f"{len(selected)} campaign(s) selected -- {len(activatable)} are NEW and "
+                   "eligible to activate together.")
+        if not activatable.empty:
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                reason = ui.reason_input("cc_bulk_activate_reason")
+                if st.button(f"Activate {len(activatable)} selected", type="primary",
+                              icon=":material/bolt:", key="cc_bulk_activate"):
+                    if ui.require_reason(reason):
+                        ui.run_action(SCOPE, lambda: _bulk_activate(session, activatable, reason.strip()),
+                                      lambda results: "\n".join(results))
+
     if st.session_state.get(ui.CAMPAIGN_KEY):
-        st.caption("Click a row to switch the active campaign for all tabs.")
+        st.caption("Click a single row to switch the active campaign for all tabs, or select "
+                   "several NEW campaigns to activate them together.")
 
 
 def _status_section(session, campaign):
