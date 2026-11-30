@@ -33,6 +33,12 @@ allocation → assumptions → calculation → sign-off, with every write versio
   query to pull it, for tables created directly in Snowsight with no DDL in this repo), what every
   view actually computes and where its values come from, a full data-flow narrative, and Mermaid
   ER diagrams. The technical deep-dive; this file doesn't repeat it.
+- **`padm_delivery/docs/PADM_FUNCTION_FLOW_REFERENCE.md`** — one level more granular than the
+  architecture reference: every function in every `padm/repository/*.py` file, its exact
+  reads/writes (by table/view name) and every real call site, plus an 8-step, function-call-by-
+  function-call walkthrough of the entire campaign lifecycle with transaction/`IS_CURRENT`
+  mechanics spelled out at each step. Read this to trace exactly what happens, in what order, for
+  any given user action.
 - **`padm_delivery/docs/SOURCE_OF_TRUTH_REQUIREMENTS.md`** — the original sign-off proposal's
   requirements, extracted with page/section citations back to the real PDF. The business
   requirements source; when it conflicts with anything else, it wins (per the user's own stated
