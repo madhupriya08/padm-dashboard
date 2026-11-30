@@ -1,5 +1,6 @@
-"""Tab 4 -- Campaign Assumptions: campaign-level, versioned, validated from
-DM_PADM_ASSUMPTION_DEFINITION, prefilled from the previous campaign / previous year."""
+"""Tab 5 -- Assumptions and CDE Upload: campaign-level assumptions (versioned, validated from
+DM_PADM_ASSUMPTION_DEFINITION, prefilled from the previous campaign / previous year), plus a
+placeholder for the planned bulk CDE upload."""
 
 import pandas as pd
 import streamlit as st

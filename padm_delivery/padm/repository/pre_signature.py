@@ -2,6 +2,8 @@
 Remail for the same month), the Volume/Quantity/Owner-Approver tracking fields, and carrying them
 forward from the previous campaign until saved here."""
 
+import pandas as pd
+
 from padm.db import SCHEMA, df, exec_sql, transaction
 
 from ._shared import READ_ONLY_STATUS, _change_event
