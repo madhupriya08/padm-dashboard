@@ -1,5 +1,6 @@
 import datetime as dt
 
+import pandas as pd
 import streamlit as st
 
 from padm import repository, ui
@@ -8,6 +9,34 @@ SCOPE = "campaign_creation"
 TYPE_LABELS = {"MAIN": "Main", "REMAIL": "Remail"}
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
           "October", "November", "December"]
+STALE_DAYS = 2
+
+
+def _my_notifications(session):
+    """In-app banner for the current user: any campaign they last updated that either has ACM
+    changes pending, or has sat in a non-final status for STALE_DAYS+ without a further update."""
+    campaigns = repository.campaigns(session)
+    if campaigns.empty:
+        return
+    me = (repository.current_user(session) or "").upper()
+    mine = campaigns[campaigns["UPDATED_BY"].astype(str).str.upper() == me]
+    if mine.empty:
+        return
+    now = pd.Timestamp.now()
+    lines = []
+    for _, row in mine.iterrows():
+        reasons = []
+        if row["SOURCE_CHANGE_PENDING_FLAG"]:
+            reasons.append("ACM data changed since you last activated/reprocessed it")
+        if row["STATUS"] != "APPROVED" and pd.notna(row["UPDATED_TS"]):
+            days = (now - pd.Timestamp(row["UPDATED_TS"])).days
+            if days >= STALE_DAYS:
+                reasons.append(f"in progress for {days} day(s) with no further update")
+        if reasons:
+            lines.append(f"**{row['CAMPAIGN_DISPLAY_NAME']}**: {'; '.join(reasons)}")
+    if lines:
+        st.warning("You have campaigns needing attention:\n\n" + "\n\n".join(lines),
+                   icon=":material/notifications_active:")
 
 
 def _picker():
@@ -128,7 +157,10 @@ def _campaign_list(session):
     if "SOURCE_CHANGE_PENDING_FLAG" in shown.columns:
         shown["SOURCE_CHANGE_PENDING_FLAG"] = shown["SOURCE_CHANGE_PENDING_FLAG"].map(
             lambda v: "ACM changed" if v else "")
-    table_height = min(74 + 36 * len(shown), 600)
+    # No cap -- every row shows without needing to scroll or manually resize ("unable to
+    # enlarge table"). This Streamlit runtime doesn't support the drag-to-resize handle newer
+    # versions have, so a fixed/capped height was the actual problem, not a UI affordance.
+    table_height = 74 + 36 * len(shown)
     event = st.dataframe(ui.style_status_column(shown), hide_index=True, on_select="rerun",
                           selection_mode="single-row", key="cc_campaigns", height=table_height)
     selected = event.selection.rows if event and event.selection else []
@@ -213,6 +245,7 @@ def _status_section(session, campaign):
 def render(session):
     st.header("Campaign")
     ui.show_flash(SCOPE)
+    _my_notifications(session)
     _discover_section(session)
     st.divider()
     _campaign_list(session)
