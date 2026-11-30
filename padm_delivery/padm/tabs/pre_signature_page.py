@@ -208,14 +208,6 @@ def render(session):
             st.caption("No offers.")
             continue
 
-        st.caption("Color reference (read-only, matches the Matrix Creation Tool's segment coloring). "
-                   "Edit Volume / Quantity / Owner-Approver in the table below it.")
-        st.dataframe(
-            ui.style_segment_rows(type_frame, type_rows.get("ACM_SEGMENT", ""),
-                                   type_rows.get("SEGMENT_DESCRIPTION", "")),
-            hide_index=True, use_container_width=True, key=f"psp_colors_{c['id']}",
-        )
-
         edited = st.data_editor(
             type_frame, hide_index=True, use_container_width=True,
             disabled=[col for col in type_frame.columns if col not in editable_cols],
