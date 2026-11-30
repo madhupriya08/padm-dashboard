@@ -64,6 +64,17 @@ def _color_sections(segments, descriptions):
     return ids, is_first
 
 
+def _section_ranges(section_ids):
+    """(first_index, last_index) per contiguous run in section_ids, 0-based inclusive -- the Excel
+    export merges a column's cells across each of these ranges."""
+    ranges, start = [], 0
+    for i in range(1, len(section_ids) + 1):
+        if i == len(section_ids) or section_ids[i] != section_ids[start]:
+            ranges.append((start, i - 1))
+            start = i
+    return ranges
+
+
 def _campaign_dict(row):
     """Same shape ui.campaign_context() returns, built from a campaigns_for_month() row instead
     of the session-state-active campaign."""
@@ -274,9 +285,14 @@ def render(session):
         title = f"PADM Pre Signature Page -- {c['name']}"
         subtitle = f"{type_label}, as currently shown (includes any unsaved edits)."
         base = f"padm_pre_signature_page_{c['reporting_month']}_{c['type']}"
+        row_colors = [ui.segment_color(s, d) for s, d in zip(
+            type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index)),
+            type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index)))]
         try:
             st.download_button(
-                "Export to Excel", exports.to_excel(edited, title, subtitle), f"{base}.xlsx",
+                "Export to Excel", exports.pre_signature_to_excel(
+                    edited, row_colors, {VOL_LABEL: _section_ranges(section_ids)}, title, subtitle),
+                f"{base}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 icon=":material/table_view:", key=f"psp_export_{c['id']}",
             )

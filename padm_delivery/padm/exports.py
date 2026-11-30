@@ -44,6 +44,57 @@ def to_excel(frame, title, subtitle):
     return buffer.getvalue()
 
 
+def pre_signature_to_excel(frame, row_colors, merge_ranges, title, subtitle):
+    """Like to_excel(), but colors each row's full background (row_colors: one hex string or None
+    per row, same order as frame) and merges a column's cells across the given ranges
+    (merge_ranges: {column_name: [(first_row, last_row), ...]}, 0-based/inclusive) -- this is the
+    one export (unlike the live editable grid) that can show the Matrix Creation Tool's real
+    per-row fill and merged Volume column exactly, since Excel doesn't share Streamlit's
+    data_editor limitation on per-cell styling."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Pre Signature Page"
+    ws["A1"] = title
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["A2"] = subtitle
+    ws["A2"].font = Font(italic=True, color="555555")
+    header_fill = PatternFill("solid", fgColor="1F3864")
+    thin = Side(style="thin", color="BFBFBF")
+    for c, name in enumerate(frame.columns, start=1):
+        cell = ws.cell(row=4, column=c, value=name)
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = header_fill
+        cell.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
+    for r, row in enumerate(frame.itertuples(index=False), start=5):
+        color = row_colors[r - 5] if row_colors is not None else None
+        fill = PatternFill("solid", fgColor=color.lstrip("#")) if color else None
+        for c, value in enumerate(row, start=1):
+            cell = ws.cell(row=r, column=c, value=value)
+            cell.border = Border(bottom=thin)
+            if fill:
+                cell.fill = fill
+    for col_name, ranges in (merge_ranges or {}).items():
+        if col_name not in frame.columns:
+            continue
+        col_idx = list(frame.columns).index(col_name) + 1
+        for first, last in ranges:
+            if last > first:
+                ws.merge_cells(start_row=first + 5, start_column=col_idx, end_row=last + 5, end_column=col_idx)
+                ws.cell(row=first + 5, column=col_idx).alignment = Alignment(vertical="center")
+    for c, name in enumerate(frame.columns, start=1):
+        width = max([len(str(name))] + [len(str(v)) for v in frame.iloc[:, c - 1]]) + 2
+        ws.column_dimensions[get_column_letter(c)].width = min(width, 45)
+    ws.freeze_panes = "B5"
+    ws.row_dimensions[4].height = 32
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
 def to_pdf(frame, title, subtitle):
     """Landscape PDF via reportlab; returns None when reportlab isn't installed."""
     try:
