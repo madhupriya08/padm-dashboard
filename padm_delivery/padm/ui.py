@@ -11,26 +11,39 @@ from padm.formulas import pivot_grid
 
 CAMPAIGN_KEY = "campaign_id"
 TYPE_LABELS = {"MAIN": "PRIMARY (MAIN)", "REMAIL": "REMAIL"}
-TYPE_COLOR = {"MAIN": "#cce5ff", "REMAIL": "#ffe0b3"}
+TYPE_COLOR = {"MAIN": "#2563eb", "REMAIL": "#d97706"}
 STATUS_ROW_COLOR = {
-    "NEW": "#e0e0e0", "DRAFT": "#cce5ff", "IN_PROGRESS": "#cce5ff",
-    "PENDING_APPROVAL": "#ffe5cc", "APPROVED": "#d4edda", "REJECTED": "#f8d7da",
+    "NEW": "#e2e5ea", "DRAFT": "#bfdbfe", "IN_PROGRESS": "#93c5fd",
+    "PENDING_APPROVAL": "#fed7aa", "APPROVED": "#bbf7d0", "REJECTED": "#fecaca",
+}
+STATUS_ACCENT = {
+    "NEW": "#64748b", "DRAFT": "#2563eb", "IN_PROGRESS": "#1d4ed8",
+    "PENDING_APPROVAL": "#ea580c", "APPROVED": "#16a34a", "REJECTED": "#dc2626",
 }
 
 
 def status_badge(status):
-    color = STATUS_ROW_COLOR.get(status, "#e0e0e0")
-    return (f'<span style="background:{color}; color:#1a2b3c; padding:0.15rem 0.65rem; '
-            f'border-radius:999px; font-weight:700; font-size:0.82rem; white-space:nowrap;">{status}</span>')
+    bg = STATUS_ROW_COLOR.get(status, "#e2e5ea")
+    accent = STATUS_ACCENT.get(status, "#64748b")
+    return (f'<span style="display:inline-flex; align-items:center; gap:0.4rem; '
+            f'background:linear-gradient(135deg, {bg}, {bg}bb); color:{accent}; '
+            f'padding:0.3rem 0.8rem; border-radius:999px; font-weight:700; font-size:0.8rem; '
+            f'letter-spacing:0.02em; white-space:nowrap; box-shadow:0 2px 6px rgba(10,30,60,0.12); '
+            f'border:1px solid {accent}30;">'
+            f'<span style="width:7px;height:7px;border-radius:50%;background:{accent};'
+            f'box-shadow:0 0 0 3px {accent}22;"></span>{status}</span>')
 
 
 def type_section_header(campaign_type, title):
-    color = TYPE_COLOR.get(campaign_type, "#e0e0e0")
+    color = TYPE_COLOR.get(campaign_type, "#64748b")
     label = TYPE_LABELS.get(campaign_type, campaign_type)
-    return (f'<div style="border-left: 6px solid {color}; padding: 0.3rem 0.8rem; margin: 0.6rem 0; '
-            f'background: {color}22;"><span style="background:{color}; color:#1a2b3c; '
-            f'padding:0.15rem 0.65rem; border-radius:999px; font-weight:700; font-size:0.78rem;">'
-            f'{label}</span> <b style="margin-left:0.5rem;">{title}</b></div>')
+    return (f'<div style="border-left: 5px solid {color}; padding: 0.55rem 1rem; margin: 0.8rem 0 0.6rem; '
+            f'border-radius: 0 10px 10px 0; background: linear-gradient(90deg, {color}1a, {color}05); '
+            f'box-shadow: 0 1px 4px rgba(10,30,60,0.05); display:flex; align-items:center;">'
+            f'<span style="background:linear-gradient(135deg, {color}, {color}cc); color:#fff; '
+            f'padding:0.25rem 0.75rem; border-radius:999px; font-weight:700; font-size:0.76rem; '
+            f'letter-spacing:0.03em; box-shadow:0 2px 5px {color}40;">'
+            f'{label}</span> <b style="margin-left:0.6rem; color:#1a2b3c;">{title}</b></div>')
 
 
 def style_status_column(frame, status_col="STATUS"):
