@@ -1,5 +1,3 @@
-"""PADM Sign-Off Dashboard -- entry point. Page shell, branding bar, and the 8-tab workflow."""
-
 import streamlit as st
 from snowflake.snowpark.context import get_active_session
 
@@ -92,7 +90,6 @@ def _landing(session) -> None:
 
 
 def _authorized(session) -> bool:
-    """Checks CURRENT_USER() against DM_PADM_DASHBOARD_ACCESS."""
     rows = session.sql(
         f"""
         SELECT COUNT(*) FROM {SCHEMA}.DM_PADM_DASHBOARD_ACCESS
