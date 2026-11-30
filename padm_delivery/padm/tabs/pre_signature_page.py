@@ -3,6 +3,7 @@ import json
 
 import streamlit as st
 import pandas as pd
+from st_aggrid import AgGrid, DataReturnMode, GridOptionsBuilder, GridUpdateMode
 
 from padm import exports, repository, ui
 
@@ -56,21 +57,40 @@ def _color_sections(segments, descriptions):
     return ids, is_first
 
 
-def _styled_preview(frame, row_colors, uncolored_cols=()):
-    """Read-only colored snapshot of `frame`, one row per entry in `row_colors` (hex or None),
-    leaving the columns in `uncolored_cols` white regardless of row color (used for the editable
-    Volume/Quantity/Owner-Approver columns, so the preview visually marks them as "type above, not
-    here"). Uses a pandas Styler rendered by st.dataframe's own built-in support for CSS cell
-    styles -- unlike a JS-evaluating grid component, this isn't blocked by Snowflake's CSP, since
-    no script is evaluated at all, just inline style attributes Streamlit's frontend already knows
-    how to apply. There's no equivalent for an *editable* table, so the actual edits happen in the
-    separate st.data_editor widgets above this preview, not in the preview itself."""
-    styles = pd.DataFrame("", index=frame.index, columns=frame.columns)
-    colored_cols = [col for col in frame.columns if col not in uncolored_cols]
-    for i, color in zip(frame.index, row_colors):
+def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, key):
+    """A single table that's both colored (by segment, matching the Matrix Creation Tool) and
+    editable (editable_cols). Built on AgGrid, but deliberately never using AgGrid's JsCode
+    feature: Snowflake's CSP for this app disallows evaluating a string as JavaScript, which is
+    exactly what JsCode needs, and that's a hard restriction on the account, not a bug (confirmed
+    live -- a JsCode-based version of this table threw "Component Error" on both Main and Remail).
+    Row coloring instead comes from `custom_css`: a handful of static CSS rules targeting each row
+    by its row-index, injected as a plain <style> tag -- that's DOM manipulation, not a string
+    evaluated as script, so it isn't affected by the restriction. Every editable column is a
+    static `editable=True`, never a JsCode function, so there's no way to lock only *some* cells
+    of a column (e.g. only the first row of a color-coded section for Volume) -- the caller
+    handles that by leaving the other cells blank and ignoring whatever ends up in them."""
+    custom_css = {}
+    for i, color in enumerate(row_colors):
         if color:
-            styles.loc[i, colored_cols] = f"background-color: {color}"
-    return frame.style.apply(lambda _: styles, axis=None)
+            custom_css[f'.ag-row[row-index="{i}"]'] = {"background-color": f"{color} !important"}
+
+    gb = GridOptionsBuilder.from_dataframe(frame.copy())
+    gb.configure_default_column(resizable=True, editable=False, sortable=False, filter=False)
+    for col in editable_cols:
+        gb.configure_column(col, editable=True, headerTooltip=tooltips.get(col))
+    grid_options = gb.build()
+
+    response = AgGrid(
+        frame.copy(), gridOptions=grid_options, update_mode=GridUpdateMode.VALUE_CHANGED,
+        data_return_mode=DataReturnMode.AS_INPUT, fit_columns_on_grid_load=False,
+        height=height, custom_css=custom_css, key=key,
+    )
+    # AS_INPUT guarantees row order is preserved, but st_aggrid's own index (derived from its
+    # internal row-id bookkeeping) isn't reliably a clean 0..n-1 RangeIndex -- force it, since
+    # every caller does positional .loc[i, ...] lookups keyed off the original frame's index.
+    data = response["data"]
+    data.index = pd.RangeIndex(len(data))
+    return data
 
 
 def _section_ranges(section_ids):
@@ -235,19 +255,13 @@ def render(session):
 
     st.subheader("Offers")
     reason = ui.reason_input(f"psp_reason_{campaign['id']}", disabled=locked)
-    volume_column_config = {
-        VOL_LABEL: st.column_config.TextColumn(
-            VOL_LABEL, help="One value per color-coded section -- there's only one row per "
-            "section here, so there's no ambiguity about which cell it belongs to. K/MM "
-            "shorthand accepted (160k, 2.7mm, 165,000)."),
+    tooltips = {
+        VOL_LABEL: "Entered once per color-coded section, on its first row -- every other row "
+        "in that section is blank and ignored even if something is typed there. K/MM shorthand "
+        "accepted (160k, 2.7mm, 165,000).",
+        QTY_LABEL: "A value ending in % for a percentage of this row's Volume (e.g. 45%), or a "
+        "plain number/K/MM for a flat amount (e.g. 160k).",
     }
-    qty_owner_column_config = {
-        QTY_LABEL: st.column_config.TextColumn(
-            QTY_LABEL, help="A value ending in % for a percentage of this row's Volume (e.g. 45%), "
-            "or a plain number/K/MM for a flat amount (e.g. 160k)."),
-        OWNER_LABEL: st.column_config.TextColumn(OWNER_LABEL),
-    }
-    RED = "#FF8A80"
 
     payload = []
     for c in campaigns:
@@ -266,34 +280,23 @@ def render(session):
         descriptions = type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index))
         section_ids, first_in_section = _color_sections(segments, descriptions)
         row_colors = [ui.segment_color(s, d) for s, d in zip(segments, descriptions)]
-        section_rows = [i for i in type_rows.index if first_in_section[i]]
 
-        # Volume: one editable row per color-coded section, not a per-offer column -- this is the
-        # only reliable way to make "only the first row of a section" editable without per-cell
-        # JS-based conditional editability, which Snowflake's CSP disallows (see commit history).
-        volume_frame = pd.DataFrame({
-            "Segment": [segments[i] for i in section_rows],
-            VOL_LABEL: [type_frame.loc[i, VOL_LABEL] for i in section_rows],
-        })
-        st.caption("Volume -- one value per color-coded section:")
-        volume_edited = st.data_editor(
-            volume_frame, hide_index=True, use_container_width=False, disabled=["Segment"],
-            column_config=volume_column_config, height=ui.grid_height(volume_frame),
-            key=f"psp_volume_{c['id']}",
-        )
-        section_volume = {section_ids[section_rows[j]]: ui.num(ui.parse_volume(volume_edited.loc[j, VOL_LABEL]))
-                           for j in range(len(section_rows))}
+        # Volume is a color-section value, not a per-offer one -- blank it on every row but the
+        # first of each section; only that first row's value is read back out below, regardless
+        # of whether something also ends up typed into one of the blank ones.
+        type_frame = type_frame.copy()
+        type_frame.loc[[i for i in type_rows.index if not first_in_section[i]], VOL_LABEL] = ""
 
-        context_cols = [col for col in ("Reservation Code", "Segment") if col in type_frame.columns]
-        qty_owner_frame = type_frame[context_cols + [QTY_LABEL, OWNER_LABEL]].copy()
-        edited = st.data_editor(
-            qty_owner_frame, hide_index=True, use_container_width=True, disabled=context_cols,
-            column_config=qty_owner_column_config, key=f"psp_editor_{c['id']}",
+        edited = _colored_editable_table(
+            type_frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
+            tooltips=tooltips, height=74 + 32 * len(type_frame), key=f"psp_editor_{c['id']}",
         )
+
+        section_volume = {section_ids[i]: ui.num(edited.loc[i, VOL_LABEL])
+                           for i in type_rows.index if first_in_section[i]}
 
         final_pct = pd.Series(index=type_rows.index, dtype=object)
         final_units = pd.Series(index=type_rows.index, dtype=object)
-        over_allocated = pd.Series(False, index=type_rows.index)
         over_allocated_errors = []
         for i in type_rows.index:
             volume = section_volume.get(section_ids[i])
@@ -316,7 +319,6 @@ def render(session):
                     final_pct.loc[i] = ui.format_percent(units / volume * 100)
             row_units = ui.parse_volume(final_units.loc[i]) if pd.notna(final_units.loc[i]) else None
             if volume is not None and row_units is not None and row_units - volume > OVER_ALLOCATED_TOLERANCE:
-                over_allocated.loc[i] = True
                 code = type_rows.loc[i, "OFFER_RESERVATION_CODE"] if "OFFER_RESERVATION_CODE" in type_rows.columns else i
                 over_units = ui.format_volume(row_units - volume)
                 over_allocated_errors.append(
@@ -325,27 +327,13 @@ def render(session):
         if over_allocated_errors:
             st.error("\n\n".join(over_allocated_errors))
 
-        # Full colored reference, matching the Matrix Creation Tool: matrix columns colored by
-        # segment, Volume/Quantity/Owner-Approver left white (that's what's entered above, not
-        # here), and any row failing the over-allocation check turns red regardless of its segment
-        # color, so it stands out immediately instead of only showing up in the text error above.
-        preview = type_frame.copy()
-        preview[VOL_LABEL] = [ui.format_volume(section_volume.get(section_ids[i])) for i in type_rows.index]
-        preview[QTY_LABEL] = edited[QTY_LABEL].values
-        preview[OWNER_LABEL] = edited[OWNER_LABEL].values
-        preview_colors = [RED if over_allocated.loc[i] else row_colors[i] for i in type_rows.index]
-        st.caption("Color-coded preview (Matrix Creation Tool colors; red = needs to be checked):")
-        st.dataframe(_styled_preview(preview, preview_colors, uncolored_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL)),
-                     hide_index=True, use_container_width=True, height=ui.grid_height(preview),
-                     key=f"psp_preview_{c['id']}")
-
         title = f"PADM Pre Signature Page -- {c['name']}"
         subtitle = f"{type_label}, as currently shown (includes any unsaved edits)."
         base = f"padm_pre_signature_page_{c['reporting_month']}_{c['type']}"
         try:
             st.download_button(
                 "Export to Excel", exports.pre_signature_to_excel(
-                    preview, row_colors, {VOL_LABEL: _section_ranges(section_ids)}, title, subtitle),
+                    edited, row_colors, {VOL_LABEL: _section_ranges(section_ids)}, title, subtitle),
                 f"{base}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 icon=":material/table_view:", key=f"psp_export_{c['id']}",
