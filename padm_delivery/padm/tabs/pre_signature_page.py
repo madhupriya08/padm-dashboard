@@ -56,6 +56,20 @@ def _color_sections(segments, descriptions):
     return ids, is_first
 
 
+def _styled_preview(frame, row_colors):
+    """Read-only colored snapshot of `frame`, one row per entry in `row_colors` (hex or None).
+    Uses a pandas Styler rendered by st.dataframe's own built-in support for CSS cell styles --
+    unlike a JS-evaluating grid component, this isn't blocked by Snowflake's CSP, since no script
+    is evaluated at all, just inline style attributes Streamlit's frontend already knows how to
+    apply. There's no equivalent for an *editable* table, so the actual edits still happen below,
+    in the plain (uncolored) st.data_editor."""
+    styles = pd.DataFrame("", index=frame.index, columns=frame.columns)
+    for i, color in zip(frame.index, row_colors):
+        if color:
+            styles.loc[i] = f"background-color: {color}"
+    return frame.style.apply(lambda _: styles, axis=None)
+
+
 def _section_ranges(section_ids):
     ranges, start = [], 0
     for i in range(1, len(section_ids) + 1):
@@ -242,13 +256,17 @@ def render(session):
             st.caption("No offers.")
             continue
 
+        segments = type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index))
+        descriptions = type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index))
         # Volume is a color-section value, not a per-offer one -- blank it on every row but the
-        section_ids, first_in_section = _color_sections(
-            type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index)),
-            type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index)),
-        )
+        section_ids, first_in_section = _color_sections(segments, descriptions)
+        row_colors = [ui.segment_color(s, d) for s, d in zip(segments, descriptions)]
         type_frame = type_frame.copy()
         type_frame.loc[[i for i in type_rows.index if not first_in_section[i]], VOL_LABEL] = ""
+
+        st.caption("Color-coded preview (read-only -- edit Volume/Quantity/Owner-Approver below):")
+        st.dataframe(_styled_preview(type_frame, row_colors), hide_index=True, use_container_width=True,
+                     height=ui.grid_height(type_frame), key=f"psp_preview_{c['id']}")
 
         edited = st.data_editor(
             type_frame, hide_index=True, use_container_width=True,
@@ -294,9 +312,6 @@ def render(session):
         title = f"PADM Pre Signature Page -- {c['name']}"
         subtitle = f"{type_label}, as currently shown (includes any unsaved edits)."
         base = f"padm_pre_signature_page_{c['reporting_month']}_{c['type']}"
-        row_colors = [ui.segment_color(s, d) for s, d in zip(
-            type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index)),
-            type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index)))]
         try:
             st.download_button(
                 "Export to Excel", exports.pre_signature_to_excel(
