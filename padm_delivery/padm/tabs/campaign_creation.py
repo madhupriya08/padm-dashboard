@@ -34,9 +34,16 @@ def _my_notifications(session):
                 reasons.append(f"in progress for {days} day(s) with no further update")
         if reasons:
             lines.append(f"**{row['CAMPAIGN_DISPLAY_NAME']}**: {'; '.join(reasons)}")
-    if lines:
-        st.warning("You have campaigns needing attention:\n\n" + "\n\n".join(lines),
-                   icon=":material/notifications_active:")
+    if not lines:
+        return
+    # Collapsed by default and capped -- a long list (stale test/seed campaigns especially) would
+    # otherwise dominate the whole page every time the tab loads.
+    with st.expander(f":material/notifications_active: {len(lines)} campaign(s) need attention",
+                      expanded=False):
+        shown, remainder = lines[:10], len(lines) - 10
+        st.markdown("\n\n".join(shown))
+        if remainder > 0:
+            st.caption(f"+ {remainder} more.")
 
 
 def _picker():
