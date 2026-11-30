@@ -179,10 +179,15 @@ class _ActivationValidationFailed(Exception):
     """Internal signal only -- caught right after the transaction, never surfaced raw."""
 
 
-_ACM_TYPE_FILTER = (
-    "((%(type)s = 'MAIN' AND UPPER(TRIM(SOURCE_CAMPAIGN_GROUP_CODE)) = 'PADM')"
-    " OR (%(type)s = 'REMAIL' AND UPPER(TRIM(SOURCE_CAMPAIGN_GROUP_CODE)) IN ('MAP', 'PAREMAIL')))"
-)
+def _acm_type_filter(column="SOURCE_CAMPAIGN_GROUP_CODE"):
+    """MAIN/REMAIL predicate on the ACM group code. Takes an optional qualified column reference
+    (e.g. "S.SOURCE_CAMPAIGN_GROUP_CODE") -- needed at the one call site that joins to a second
+    table exposing a column of the same bare name, where the unqualified name is ambiguous."""
+    return (f"((%(type)s = 'MAIN' AND UPPER(TRIM({column})) = 'PADM')"
+            f" OR (%(type)s = 'REMAIL' AND UPPER(TRIM({column})) IN ('MAP', 'PAREMAIL')))")
+
+
+_ACM_TYPE_FILTER = _acm_type_filter()
 
 
 def _insert_source_snapshot(session, binds):
@@ -252,7 +257,7 @@ def _insert_source_snapshot(session, binds):
            AND COALESCE(C.SOURCE_CAMPAIGN_GROUP_CODE, '') = COALESCE(S.SOURCE_CAMPAIGN_GROUP_CODE, '')
            AND C.SOURCE_MAIL_DATE = S.SOURCE_MAIL_DATE
         WHERE DATE_TRUNC('MONTH', S.SOURCE_MAIL_DATE)::DATE = %(reporting_month)s
-          AND {_ACM_TYPE_FILTER}
+          AND {_acm_type_filter("S.SOURCE_CAMPAIGN_GROUP_CODE")}
         QUALIFY ROW_NUMBER() OVER (
             PARTITION BY S.OFFER_RESERVATION_CODE ORDER BY S.SOURCE_MAIL_DATE DESC, S.SOURCE_RECORD_ID DESC
         ) = 1
