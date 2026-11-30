@@ -1,6 +1,3 @@
-"""Input validation driven by DM_PADM_ASSUMPTION_DEFINITION. Values are entered in display units
-(PERCENT = 0-100 style) and stored as fractions."""
-
 import math
 
 import pandas as pd
@@ -25,8 +22,6 @@ def to_stored(definition, display):
 
 
 def validate(definition, display):
-    """Returns an error message, or None when the display value is acceptable.
-    Empty is always allowed (= not set / inherit)."""
     if _is_missing(display):
         return None
     label = definition["ASSUMPTION_LABEL"]
@@ -58,7 +53,6 @@ def input_step(definition):
 
 
 def validate_score_range(score_min, score_max, rules):
-    """rules: DM_PADM_SCORE_RANGE_RULE_1 rows for the selected score type."""
     if _is_missing(score_min) or _is_missing(score_max):
         return "Bureau Score Range min and max are required."
     if score_min > score_max:
@@ -73,7 +67,6 @@ def validate_score_range(score_min, score_max, rules):
 
 
 def selection_percent(value):
-    """Selection % grid cell (0-100, 2 decimals)."""
     if _is_missing(value):
         return 0.0
     v = round(float(value), 2)

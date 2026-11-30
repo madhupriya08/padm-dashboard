@@ -1,8 +1,3 @@
-"""Campaign and segment assumptions (Assumptions and CDE Upload tab, Segment Viewer): Unit Cost
-at the campaign level, the full override set at the segment level, and Signature Page's
-CPP-only manual-input editor. Direct SQL throughout -- see
-docs/PADM_ARCHITECTURE_REFERENCE.md for the stored-procedure-to-function mapping."""
-
 from padm.db import SCHEMA, ProcedureError, df, exec_sql, transaction
 
 from ._shared import STALE_MESSAGE, _assert_editable, _change_event
@@ -36,8 +31,6 @@ def campaign_assumption_history(session, campaign_id):
 
 
 def default_campaign_assumption(session, campaign_id):
-    """Defaults for a campaign without assumptions: the previous campaign's current version,
-    else the same month of the previous year. Returns (frame, source description)."""
     prior = previous_campaign(session, campaign_id)
     if not prior.empty:
         values = campaign_assumption_current(session, prior.iloc[0]["CAMPAIGN_ID"])
@@ -69,7 +62,6 @@ def segment_assumption_current(session, campaign_id, segment_id):
 
 
 def default_segment_assumption(session, campaign_id, segment_id):
-    """Same segment's current overrides on the previous campaign, if any."""
     prior = previous_campaign(session, campaign_id)
     if prior.empty:
         return segment_assumption_current(session, "", segment_id), None
@@ -93,8 +85,6 @@ def segment_assumption_history(session, campaign_id, segment_id):
 
 
 def save_campaign_assumption(session, campaign_id, values, expected_version, reason):
-    """values: stored-unit dict keyed CPP / UNIT_COST / NBR / UNWIND_RATE. Only UNIT_COST is ever
-    set from the UI now -- the other three are kept so old history stays readable."""
     if not reason or not reason.strip():
         raise ProcedureError("Change Reason is required.")
     reason = reason.strip()
@@ -159,10 +149,6 @@ def save_campaign_assumption(session, campaign_id, values, expected_version, rea
 
 
 def save_segment_assumption(session, campaign_id, segment_id, values, expected_version, reason):
-    """values: stored-unit dict keyed by assumption code; missing/None = inherit. Unlike
-    save_segment_cpp_override() (Signature Page's CPP-only editor), this is a full replace --
-    every field comes from `values` as given, nothing carried forward -- for Segment Viewer's
-    own form, which always submits all seven fields together."""
     if not reason or not reason.strip():
         raise ProcedureError("Change Reason is required.")
     reason = reason.strip()
@@ -245,10 +231,6 @@ _SEGMENT_OVERRIDE_FIELDS = [
 
 
 def save_segment_cpp_override(session, campaign_id, segment_id, cpp_value, reason):
-    """CPP manual-input on Signature Page (per the sign-off proposal -- CPP is entered there, not
-    derived). Direct SQL, not SP_PADM_SAVE_SEGMENT_ASSUMPTION -- same versioning, but touches only
-    CPP_OVERRIDE and carries every other override field forward unchanged, since Segment Viewer
-    (where those are set) is a separate, later page."""
     _assert_editable(session, campaign_id)
     if not reason or not reason.strip():
         raise ProcedureError("Change Reason is required.")
@@ -295,6 +277,3 @@ def save_segment_cpp_override(session, campaign_id, segment_id, cpp_value, reaso
     return f"CPP saved (version {next_version})."
 
 
-# ===========================================================================
-# Segments (Tab 3)
-# ===========================================================================

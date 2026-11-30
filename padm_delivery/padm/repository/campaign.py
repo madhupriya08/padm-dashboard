@@ -1,8 +1,3 @@
-"""Campaign (Tab 1): discovery from ACM, activation/reprocessing, status workflow, and the
-month-scoped reads Pre Signature Page uses independently of the session's active campaign.
-Direct SQL throughout -- see docs/PADM_ARCHITECTURE_REFERENCE.md for the
-stored-procedure-to-function mapping."""
-
 import uuid
 
 from padm.db import SCHEMA, ProcedureError, df, exec_sql, rows_affected, transaction
@@ -43,7 +38,6 @@ def campaigns(session):
 
 
 def campaign_candidate(session, reporting_month, campaign_type):
-    """ACM candidate for month + type, LEFT JOIN the PADM campaign (if already created)."""
     return df(
         session,
         f"""
@@ -58,8 +52,6 @@ def campaign_candidate(session, reporting_month, campaign_type):
 
 
 def candidate_offers(session, reporting_month, campaign_type):
-    """Discover: candidate ACM offers (mandatory filters applied in VW_PADM_ACM_OFFER_SOURCE),
-    ACM LEFT JOIN campaign so every ACM offer shows even before PADM has a snapshot."""
     return df(
         session,
         f"""
@@ -82,7 +74,6 @@ def candidate_offers(session, reporting_month, campaign_type):
 
 
 def discover_campaign(session, reporting_month, campaign_type):
-    """MERGE from VW_PADM_ACM_CAMPAIGN_CANDIDATE into DM_PADM_CAMPAIGN_1. Returns CAMPAIGN_ID or None."""
     before_rows = session.sql(
         f"SELECT CAMPAIGN_ID, SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE, CAMPAIGN_DISPLAY_NAME "
         f"FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE REPORTING_MONTH = ? AND CAMPAIGN_TYPE = ?",
@@ -141,8 +132,6 @@ def discover_campaign(session, reporting_month, campaign_type):
 
 
 def existing_campaign_for_month(session, reporting_month, campaign_type):
-    """Looks up a PADM campaign for this month/type, independent of ACM candidate data. Returns
-    (campaign_id, status) or (None, None)."""
     rows = session.sql(
         f"SELECT CAMPAIGN_ID, STATUS FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE REPORTING_MONTH = ? AND CAMPAIGN_TYPE = ?",
         params=[reporting_month, campaign_type],
@@ -151,10 +140,6 @@ def existing_campaign_for_month(session, reporting_month, campaign_type):
 
 
 def create_manual_campaign(session, reporting_month, campaign_type):
-    """Placeholder campaign shell (STATUS 'NEW') for a month with no ACM data yet. CAMPAIGN_SEQUENCE
-    and CAMPAIGN_DISPLAY_NAME match VW_PADM_ACM_CAMPAIGN_CANDIDATE's formulas so it looks identical
-    to one discovered from ACM later; discover_campaign() fills in the ACM-sourced fields once ACM
-    data exists."""
     month_name = reporting_month.strftime("%B")
     type_label = "Main" if campaign_type == "MAIN" else "Remail"
     sequence = (reporting_month.month - 1) * 2 + (1 if campaign_type == "MAIN" else 2)
@@ -176,13 +161,10 @@ def create_manual_campaign(session, reporting_month, campaign_type):
 
 
 class _ActivationValidationFailed(Exception):
-    """Internal signal only -- caught right after the transaction, never surfaced raw."""
+    pass
 
 
 def _acm_type_filter(column="SOURCE_CAMPAIGN_GROUP_CODE"):
-    """MAIN/REMAIL predicate on the ACM group code. Takes an optional qualified column reference
-    (e.g. "S.SOURCE_CAMPAIGN_GROUP_CODE") -- needed at the one call site that joins to a second
-    table exposing a column of the same bare name, where the unqualified name is ambiguous."""
     return (f"((%(type)s = 'MAIN' AND UPPER(TRIM({column})) = 'PADM')"
             f" OR (%(type)s = 'REMAIL' AND UPPER(TRIM({column})) IN ('MAP', 'PAREMAIL')))")
 
@@ -191,10 +173,6 @@ _ACM_TYPE_FILTER = _acm_type_filter()
 
 
 def _insert_source_snapshot(session, binds):
-    """Writes one fresh ACM-offer snapshot (SOURCE_COMPONENT/OFFER/OFFER_PROFILE, all IS_CURRENT =
-    TRUE) for binds['source_version_id']. Shared by activate_campaign() (first snapshot) and
-    reprocess_campaign() (a later snapshot after ACM data changed) -- caller has already inserted
-    the matching DM_PADM_CAMPAIGN_SOURCE_VERSION row and retired any prior IS_CURRENT rows."""
     exec_sql(
         session,
         f"""
@@ -282,9 +260,6 @@ def _insert_source_snapshot(session, binds):
 
 
 def activate_campaign(session, campaign_id, reason):
-    """Snapshots ACM offers into DM_PADM_CAMPAIGN_OFFER for this campaign (NEW -> DRAFT), or
-    refreshes an already-activated campaign when new ACM data exists. One transaction, validated
-    and rolled back on a count mismatch."""
     if not reason or not reason.strip():
         return campaign_id, "Change Reason is required."
 
@@ -329,7 +304,6 @@ def activate_campaign(session, campaign_id, reason):
     ).collect()
     eligible_count, source_hash = eligible[0][0], eligible[0][1]
     # SHA2(...) above always returns a non-null hash even when COUNT(*) = 0 (every piece going into
-    # it is COALESCE'd to '' first) -- check the real row count directly instead of the hash.
     if eligible_count == 0:
         return campaign_id, "No eligible ACM offers were found for the campaign month and type."
 
@@ -424,18 +398,6 @@ def activate_campaign(session, campaign_id, reason):
 
 
 def reprocess_campaign(session, campaign_id, reason):
-    """Pulls in a fresh ACM snapshot for a campaign that's already been activated, when ACM data
-    changed after the fact (SOURCE_CHANGE_PENDING_FLAG = TRUE) -- the one action available for a
-    campaign in DRAFT, IN_PROGRESS, PENDING_APPROVAL or APPROVED once Activate (NEW/DRAFT only) no
-    longer applies. Deliberately allowed on an APPROVED campaign (the one exception to that status
-    being read-only elsewhere) since stale ACM data is exactly the case that needs reopening.
-
-    Segment allocations and Pre Signature Page quantities are carried forward onto the new offer
-    snapshot by OFFER_RESERVATION_CODE (CAMPAIGN_OFFER_ID is different on every snapshot) so a
-    reprocess doesn't wipe out work already done; an offer that no longer appears in ACM simply has
-    nothing to carry forward to. Resets STATUS to DRAFT so the normal workflow runs again on the new
-    data. The old snapshot, allocations, pre-sig rows, and (if the campaign was APPROVED) its
-    Signature Page 2 snapshot are kept as IS_CURRENT = FALSE / unmodified history, never deleted."""
     if not reason or not reason.strip():
         return campaign_id, "Change Reason is required."
 
@@ -519,8 +481,6 @@ def reprocess_campaign(session, campaign_id, reason):
             )
             _insert_source_snapshot(session, binds)
 
-            # Carry forward segment allocations and Pre Signature Page quantities onto the new
-            # offer rows, matched by OFFER_RESERVATION_CODE -- read before the old rows are retired.
             exec_sql(
                 session,
                 f"""
@@ -562,7 +522,6 @@ def reprocess_campaign(session, campaign_id, reason):
                 binds,
             )
 
-            # Now retire the old (pre-reprocess) allocation and pre-sig rows.
             exec_sql(
                 session,
                 f"""
@@ -589,9 +548,6 @@ def reprocess_campaign(session, campaign_id, reason):
                 """,
                 binds,
             )
-            # And the old offer profile rows -- _insert_source_snapshot() only inserts the new
-            # ones; without this, the old offers' profile rows stay IS_CURRENT and the count check
-            # below never matches offer_count again.
             exec_sql(
                 session,
                 f"""
@@ -670,9 +626,6 @@ def reprocess_campaign(session, campaign_id, reason):
 
 
 def transition_status(session, campaign_id, to_status, reason, comment=None):
-    """Allowed transitions: DRAFT/IN_PROGRESS -> IN_PROGRESS, PENDING_APPROVAL ->
-    APPROVED/REJECTED. REJECTED bounces straight back to DRAFT -- it's never a resting
-    STATUS value, only a workflow-event label."""
     to_status = (to_status or "").strip().upper()
     if not reason or not reason.strip():
         raise ProcedureError("Change Reason is required.")
@@ -762,7 +715,7 @@ def transition_status(session, campaign_id, to_status, reason, comment=None):
                 reason,
             )
 
-        else:  # REJECTED -- bounces straight to DRAFT, never a resting STATUS value
+        else:
             exec_sql(
                 session,
                 f"UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_1 SET STATUS = 'DRAFT', ROW_VERSION = ROW_VERSION + 1, "
@@ -834,7 +787,6 @@ def change_history(session, campaign_id, entity_types=None, limit=200):
 
 
 def previous_campaign(session, campaign_id):
-    """Most recent earlier campaign (same type first, then any type). Empty frame if none."""
     return df(
         session,
         f"""
@@ -851,15 +803,7 @@ def previous_campaign(session, campaign_id):
     )
 
 
-# ===========================================================================
-# Signature page (Tabs 2 and 7)
-# ===========================================================================
-
 def campaigns_for_month(session, reporting_month):
-    """Both campaigns (Main and/or Remail, whichever exist) for an explicit reporting month --
-    Pre Signature Page's own month/year picker uses this to look a month up directly, rather than
-    only following whichever campaign is active elsewhere in the app. Same columns as
-    campaign_header(); Main sorts first when both exist."""
     return df(
         session,
         f"""

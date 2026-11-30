@@ -1,7 +1,3 @@
-"""Tab 5 -- Assumptions and CDE Upload: campaign-level assumptions (versioned, validated from
-DM_PADM_ASSUMPTION_DEFINITION, prefilled from the previous campaign / previous year), plus a
-placeholder for the planned bulk CDE upload."""
-
 import pandas as pd
 import streamlit as st
 
@@ -11,7 +7,6 @@ SCOPE = "campaign_assumptions"
 
 
 def _inputs(definitions, stored_values, key, locked, read_only_codes=(), column="CAMPAIGN_COLUMN"):
-    """One number_input per definition, in display units. Returns ({code: display}, [errors])."""
     values, errors = {}, []
     cols = st.columns(max(len(definitions), 1))
     for col, (_, d) in zip(cols, definitions.iterrows()):
@@ -33,7 +28,6 @@ def _inputs(definitions, stored_values, key, locked, read_only_codes=(), column=
 
 
 def _history_with_diffs(history, codes):
-    """Version history panel: version, changed by, timestamp, reason, old -> new values."""
     if history.empty:
         return history
     rows, previous = [], None
@@ -55,9 +49,6 @@ def _history_with_diffs(history, codes):
 
 def _campaign_level(session, campaign, definitions):
     st.subheader("Campaign-level assumptions")
-    # Unit Cost is the only campaign-level assumption -- CPP, NBR and Unwind Rate are entered per
-    # segment instead (Segment Viewer), so DM_PADM_ASSUMPTION_DEFINITION.CAMPAIGN_COLUMN is NULL
-    # for those three and this filter naturally leaves just Unit Cost.
     defs = definitions[definitions["CAMPAIGN_COLUMN"].notna()]
     current = repository.campaign_assumption_current(session, campaign["id"])
     version = int(current.iloc[0]["VERSION_NUMBER"]) if not current.empty else 0
@@ -91,9 +82,6 @@ def _campaign_level(session, campaign, definitions):
         history = _history_with_diffs(repository.campaign_assumption_history(session, campaign["id"]),
                                         defs["ASSUMPTION_CODE"].tolist())
         st.dataframe(history, hide_index=True) if not history.empty else st.caption("No versions yet.")
-
-
-# Segment-level assumptions are edited on Segment Viewer instead, not here.
 
 
 def _cde_upload_section():

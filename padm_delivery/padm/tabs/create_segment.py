@@ -1,5 +1,3 @@
-"""Tab 3 -- Create Segment (spec 4): governed, reusable segments + offer allocation."""
-
 import streamlit as st
 
 from padm import repository, ui, validation
@@ -7,16 +5,12 @@ from padm.formulas import TIMES_MAILED_BUCKETS
 
 SCOPE = "create_segment"
 DEFAULT_SOURCES = ["EXPERIAN", "TRANSUNION"]
-# LIFT shown under TransUnion is a UI-only choice -- no score-range rule exists for it yet, and
-# VW_PADM_SEGMENT_SOURCE_CANDIDATE has no TransUnion+LIFT source branch, so a segment created this
-# way will never appear via "Sync governed segments from source."
 SOURCE_SCORE_TYPES = {
     "EXPERIAN": ["VS3", "VS4"],
     "TRANSUNION": ["VS3", "VS4", "LIFT"],
 }
 NONE = "— none —"
 
-# (form field, label, dropdown field in VW_PADM_SEGMENT_DROPDOWN_60D or fixed options)
 OPTIONAL_FIELDS = [
     ("ANNUAL_FEE", "Annual Fee", "ANNUAL_FEE"),
     ("NETWORK", "Network", "NETWORK"),
@@ -28,7 +22,6 @@ OPTIONAL_FIELDS = [
 
 
 def segment_name(score_type, score_min, score_max, source):
-    """[Bureau Score Type] [Score Min]-[Score Max] [Source], e.g. VS3 550-600 EXPERIAN."""
     if not score_type or score_min is None or score_max is None or not source:
         return ""
     return f"{score_type} {int(score_min)}-{int(score_max)} {source}".upper()
@@ -39,7 +32,6 @@ def _text(value):
 
 
 def _offer_label(offers, allocations=None):
-    """When `allocations` is given, appends how many segments an offer is already on."""
     lookup = offers.set_index("CAMPAIGN_OFFER_ID")
     counts = allocations["CAMPAIGN_OFFER_ID"].value_counts().to_dict() if allocations is not None else {}
 
@@ -136,7 +128,6 @@ def _create_form(session, campaign, offers, allocations, dropdowns):
 
 
 def _reuse_any(session, campaign, offers, allocations, segments):
-    """Reuse any governed segment not yet on this campaign."""
     master = repository.segments_master(session)
     candidates = master[~master["SEGMENT_ID"].isin(segments["SEGMENT_ID"])]
     with st.expander("Reuse an existing governed segment"):

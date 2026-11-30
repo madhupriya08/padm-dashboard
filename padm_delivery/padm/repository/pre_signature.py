@@ -1,7 +1,3 @@
-"""Pre Signature Page (Tab 2): the live offer-grain view across one or two campaigns (Main and
-Remail for the same month), the Volume/Quantity/Owner-Approver tracking fields, and carrying them
-forward from the previous campaign until saved here."""
-
 import pandas as pd
 
 from padm.db import SCHEMA, df, exec_sql, transaction
@@ -11,7 +7,6 @@ from .campaign import campaign_status, previous_campaign
 
 
 def signature_live(session, campaign_id):
-    # ORDER BY is restricted to columns VW_PADM_SIGNATURE_PAGE_LIVE actually outputs.
     return df(
         session,
         f"""
@@ -23,7 +18,6 @@ def signature_live(session, campaign_id):
 
 
 def signature_live_for_month(session, campaign_ids):
-    """Like signature_live(), across more than one campaign at once; CAMPAIGN_ID tells rows apart."""
     ids = list(campaign_ids)
     placeholders = ", ".join(["?"] * len(ids))
     return df(
@@ -37,9 +31,6 @@ def signature_live_for_month(session, campaign_ids):
 
 
 def pre_signature_detail(session, campaign_ids):
-    """Current Volume/Quantity/Owner-Approver for these campaigns' offers. campaign_ids: one or more
-    ids. CREATED_TS/CREATED_BY let a caller pick the most recent row (if more than one IS_CURRENT row
-    ever exists for the same offer) and show who saved it."""
     ids = list(campaign_ids)
     placeholders = ", ".join(["?"] * len(ids))
     return df(
@@ -54,8 +45,6 @@ def pre_signature_detail(session, campaign_ids):
 
 
 def previous_pre_signature_detail(session, campaign_id):
-    """Same fields from the previous campaign, keyed by OFFER_RESERVATION_CODE (CAMPAIGN_OFFER_ID
-    is a fresh snapshot each campaign, so it can't be used to match). Empty if no prior campaign."""
     prior = previous_campaign(session, campaign_id)
     if prior.empty:
         return pd.DataFrame()
@@ -73,9 +62,6 @@ def previous_pre_signature_detail(session, campaign_id):
 
 
 def save_pre_signature_detail(session, rows, reason):
-    """rows: [{CAMPAIGN_ID, CAMPAIGN_OFFER_ID, TOTAL_AVAILABLE_VOLUME, QUANTITY_PERCENTAGE,
-    QUANTITY_UNITS, OWNER_APPROVER}, ...], can span more than one campaign. Soft-versions per offer.
-    A campaign that's APPROVED is skipped (not failed) -- the return message reports the count."""
     if not rows:
         return "Nothing to save."
     by_campaign = {}

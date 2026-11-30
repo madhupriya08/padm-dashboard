@@ -1,6 +1,3 @@
-"""Tab 7 -- Signature Page 2: calculated values + population description; Run Calculation ->
-Generate (immutable snapshot) -> Approve / Reject; exports."""
-
 import streamlit as st
 
 from padm import exports, repository, ui

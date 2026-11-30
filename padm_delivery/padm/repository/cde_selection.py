@@ -1,7 +1,3 @@
-"""Segment Viewer: CDE volume upload/activation, the selection-percentage working grid, and
-saving an immutable selection set. Direct SQL throughout -- see
-docs/PADM_ARCHITECTURE_REFERENCE.md for the stored-procedure-to-function mapping."""
-
 import hashlib
 import json
 import uuid
@@ -24,8 +20,6 @@ def active_cde_batch(session, campaign_id, segment_id):
 
 
 def ensure_working_grid(session, campaign_id, segment_id):
-    """Seeds DM_PADM_SELECTION_WORKING for every active CDE cell lacking a row, with the prior
-    campaign's saved % for this segment, else 0."""
     rows = exec_sql(
         session,
         f"""
@@ -72,7 +66,6 @@ def selection_working(session, campaign_id, segment_id):
 
 
 def prior_selection(session, campaign_id, segment_id):
-    """Prior month's saved selection cells for this segment (drives the yellow highlight)."""
     return df(
         session,
         f"""
@@ -103,9 +96,6 @@ def selection_history(session, campaign_id, segment_id):
 
 
 def save_selections(session, campaign_id, segment_id, changes, actions, reason):
-    """changes: [(tier, bucket, new_fraction, expected_row_version, old_fraction)]. actions: user
-    actions since the last save, logged to DM_PADM_SELECTION_EVENT. Then SP_PADM_SAVE_SELECTION_SET
-    creates the immutable set."""
     _assert_editable(session, campaign_id)
     if not changes:
         raise ProcedureError("No selection changes to save.")
@@ -150,11 +140,6 @@ def save_selections(session, campaign_id, segment_id, changes, actions, reason):
 
 
 def _save_selection_set(session, campaign_id, segment_id, reason):
-    """Snapshots DM_PADM_SELECTION_WORKING's dirty cells into a new immutable
-    DM_PADM_SELECTION_SET/SELECTION_SET_CELL version, backfills the SELECTION_EVENT rows
-    save_selections() just logged (SELECTION_SET_ID was left NULL at insert time) with the new
-    set id, and clears IS_DIRTY. Runs as its own transaction after save_selections()'s own
-    cell-update transaction commits."""
     rows = session.sql(f"SELECT STATUS FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
                         params=[campaign_id]).collect()
     if not rows:
@@ -252,9 +237,6 @@ def mailfile_cells(session, campaign_id, segment_id):
 
 
 def load_cde_version(session, campaign_id, segment_id, raw_bytes, file_name, score_band, cells, total_rows, reason):
-    """New DM_PADM_CDE_LOAD_BATCH + DM_PADM_CDE_DETAIL cells, activated via SP_PADM_ACTIVATE_CDE_VERSION,
-    then the selection working grid is seeded. cells: DataFrame with TRM10_TIER, TIMES_MAILED_BUCKET,
-    DISTINCT_EPIN_COUNT."""
     _assert_editable(session, campaign_id)
     batch_id = str(uuid.uuid4())
     with transaction(session):
@@ -293,9 +275,6 @@ def load_cde_version(session, campaign_id, segment_id, raw_bytes, file_name, sco
 
 
 def _activate_cde_version(session, cde_load_batch_id, reason):
-    """Marks one CDE batch IS_CURRENT (ACTIVE_FLAG) for its campaign + segment, retiring
-    whichever batch was active before. Runs as its own transaction after load_cde_version()'s
-    own insert transaction commits."""
     rows = session.sql(
         f"SELECT CAMPAIGN_ID, SEGMENT_ID, VALIDATION_STATUS FROM {SCHEMA}.DM_PADM_CDE_LOAD_BATCH "
         f"WHERE CDE_LOAD_BATCH_ID = ?", params=[cde_load_batch_id],

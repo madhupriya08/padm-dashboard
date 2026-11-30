@@ -1,19 +1,3 @@
-"""All SQL access for the PADM dashboard (reads and writes), split by domain into this package's
-submodules. Writes run inside db.transaction; every user write carries a CHANGE_REASON and refuses
-APPROVED (read-only) campaigns. Every name below is re-exported here so existing call sites
-(`from padm import repository` then `repository.<name>(...)`) keep working unchanged -- the split
-only reorganizes where each function lives, it doesn't change any function's behavior.
-
-Submodules, one per domain:
-  _shared        -- cross-domain helpers (value-list builder, write guard, audit-trail writer)
-  campaign       -- Campaign tab: discovery, activation/reprocessing, status workflow
-  pre_signature  -- Pre Signature Page
-  calculation    -- Signature Page / Signature Page 2 (live view, run+generate)
-  assumptions    -- Campaign/segment assumptions, Signature Page's CPP editor
-  segment        -- Create Segment and segment master data
-  cde_selection  -- Segment Viewer: CDE upload, selection-percentage grid
-"""
-
 from ._shared import READ_ONLY_STATUS, STALE_MESSAGE, _assert_editable, _change_event, _values
 
 from .campaign import (

@@ -1,6 +1,3 @@
-"""Create Segment (Tab 4) and the segment master data it manages: segment definitions, offer
-allocations, and the reference dropdown lists segment creation reads from."""
-
 import json
 import uuid
 
@@ -35,7 +32,6 @@ def source_names(session):
 
 
 def dropdown_values(session):
-    """Distinct ACM values mailed in the last 60 days, as {FIELD_NAME: [values]}."""
     frame = df(session, f"SELECT FIELD_NAME, FIELD_VALUE FROM {SCHEMA}.VW_PADM_SEGMENT_DROPDOWN_60D ORDER BY 1, 2")
     return {name: group["FIELD_VALUE"].tolist() for name, group in frame.groupby("FIELD_NAME")}
 
@@ -45,12 +41,10 @@ def segments_master(session):
 
 
 def segment_key(source_name, score_type, score_min, score_max):
-    """SOURCE_NAME/SCORE_TYPE/SCORE_MIN/SCORE_MAX. Must match DM_PADM_SEGMENT_1.SEGMENT_KEY exactly."""
     return f"{(source_name or '').upper()}|{score_type.upper()}|{int(score_min)}|{int(score_max)}"
 
 
 def campaign_segment_key(campaign_id, segment_id):
-    """Must match DM_PADM_CAMPAIGN_SEGMENT_1.CAMPAIGN_SEGMENT_KEY exactly."""
     return f"{campaign_id}|{segment_id}"
 
 
@@ -63,10 +57,6 @@ def find_segment(session, score_type, score_min, score_max, source_name):
 
 
 def discover_segments(session):
-    """Insert-only MERGE from VW_PADM_SEGMENT_SOURCE_CANDIDATE into DM_PADM_SEGMENT_1, matched on
-    find_segment()'s natural key. Never updates an existing segment -- there's no flag to tell a
-    dashboard-curated row from a source-derived one, so insert-only is the safe choice. Returns the
-    count of new segments inserted."""
     rows = exec_sql(
         session,
         f"""
@@ -118,8 +108,6 @@ def campaign_segments(session, campaign_id):
 
 
 def campaign_offers(session, campaign_id):
-    """Every current offer for this campaign, one row per offer, no segment join -- an offer can
-    belong to several segments (many-to-many); see offer_segment_allocations() for those links."""
     return df(
         session,
         f"""
@@ -134,7 +122,6 @@ def campaign_offers(session, campaign_id):
 
 
 def offer_segment_allocations(session, campaign_id):
-    """Current offer<->segment links for this campaign (an offer may have several rows)."""
     return df(
         session,
         f"""
@@ -148,8 +135,6 @@ def offer_segment_allocations(session, campaign_id):
 
 
 def suggested_offers(session, campaign_id, segment_id):
-    """Offers (by reservation code) this segment used on earlier campaigns, mapped onto the
-    current campaign's unallocated offers."""
     if not segment_id:
         return []
     frame = df(
@@ -170,8 +155,6 @@ def suggested_offers(session, campaign_id, segment_id):
 
 
 def _insert_allocations(session, campaign_id, segment_id, offer_ids, reason, method, label=None):
-    """Guards only against a duplicate (offer, segment) row -- an offer may have other current
-    allocations to different segments."""
     if not offer_ids:
         return 0
     rows = exec_sql(
@@ -200,7 +183,6 @@ def _insert_allocations(session, campaign_id, segment_id, offer_ids, reason, met
 
 
 def _retire_allocations(session, campaign_id, allocation_ids, reason):
-    """Soft-version: flip IS_CURRENT on the given allocations (optimistic: must still be current)."""
     if not allocation_ids:
         return
     rows = exec_sql(
@@ -246,7 +228,6 @@ SEGMENT_OPTIONAL_FIELDS = [
 
 
 def create_segment(session, campaign_id, fields, offer_ids, reason):
-    """New governed segment + campaign working copy + offer allocation, in one transaction."""
     _assert_editable(session, campaign_id)
     if not find_segment(session, fields["SCORE_TYPE"], fields["SCORE_MIN"], fields["SCORE_MAX"],
                          fields["SOURCE_NAME"]).empty:
@@ -289,8 +270,6 @@ def reuse_segment(session, campaign_id, segment_id, offer_ids, reason):
 
 
 def reuse_all_segments(session, campaign_id, segment_ids, reason):
-    """Bulk-link every given governed segment onto this campaign (no offer allocation -- that's a
-    separate step). Safe to call with segments already on the campaign (insert is NOT-EXISTS-guarded)."""
     _assert_editable(session, campaign_id)
     if not segment_ids:
         return 0
@@ -303,7 +282,6 @@ def reuse_all_segments(session, campaign_id, segment_ids, reason):
 
 
 def edit_segment(session, campaign_id, segment_id, expected_row_version, changes, reason):
-    """changes: {column: new value}, optional attributes only -- mandatory fields define the segment."""
     _assert_editable(session, campaign_id)
     changes = {k: (v or None) for k, v in changes.items() if k in SEGMENT_OPTIONAL_FIELDS}
     if not changes:
@@ -328,7 +306,6 @@ def edit_segment(session, campaign_id, segment_id, expected_row_version, changes
 
 
 def set_segment_offers(session, campaign_id, segment_id, offer_ids, reason):
-    """Replace this segment's current offer set. Only touches this segment's own links."""
     _assert_editable(session, campaign_id)
     allocations = offer_segment_allocations(session, campaign_id)
     current = allocations[allocations["SEGMENT_ID"] == segment_id]
@@ -365,12 +342,7 @@ def remove_segment_from_campaign(session, campaign_id, segment_id, reason):
     return "Segment removed from campaign."
 
 
-# ===========================================================================
-# Population description (Tab 5)
-# ===========================================================================
-
 def previous_allocation(session, campaign_id):
-    """{segment_id: [current campaign offer ids]} from the previous campaign, matched by reservation code."""
     prior = previous_campaign(session, campaign_id)
     if prior.empty:
         return {}
@@ -390,14 +362,10 @@ def previous_allocation(session, campaign_id):
 
 
 def save_population_allocation(session, campaign_id, segment_offers, segment_labels, reason):
-    """segment_offers: {segment_id: [offer ids]}; segment_labels: {segment_id: label}. Any segment
-    whose offers or label changed gets new allocation versions. An offer may intentionally appear
-    under more than one segment_id."""
     _assert_editable(session, campaign_id)
     allocations = offer_segment_allocations(session, campaign_id)
     changed = 0
     with transaction(session):
-        # Retire first (offers may move between segments), then insert.
         plans = []
         for segment_id, wanted in segment_offers.items():
             current = allocations[allocations["SEGMENT_ID"] == segment_id]
@@ -415,6 +383,3 @@ def save_population_allocation(session, campaign_id, segment_offers, segment_lab
     return f"Allocation saved for {changed} segment(s)." if changed else "Nothing changed."
 
 
-# ===========================================================================
-# Segment Viewer (Tab 6)
-# ===========================================================================

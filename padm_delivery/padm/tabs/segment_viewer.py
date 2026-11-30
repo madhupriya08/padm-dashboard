@@ -1,6 +1,3 @@
-"""Tab 6 -- Segment Viewer (spec 7): Excel-style Tier x Times Mailed selection and calculation
-grids for one segment, CDE upload, segment-level inputs, Working | Final Version toggle."""
-
 import io
 
 import pandas as pd
@@ -10,16 +7,11 @@ from padm import formulas, repository, ui, validation
 from padm.formulas import TIMES_MAILED_BUCKETS
 
 SCOPE = "segment_viewer"
-# Selection grid cell colors, priority BLUE > GREEN > YELLOW:
-#   BLUE = unsaved edit. GREEN = matches saved, non-zero. YELLOW = prior campaign had a selection here.
 YELLOW = "background-color: #fff3b0"
 GREEN = "background-color: #c6f6c6"
 BLUE = "background-color: #bfdbfe"
 VERSIONS = ["Working Version", "Final Version"]
 
-# ---------------------------------------------------------------------------------------------
-# CDE file parsing (CSV or Excel, pivoted like Segment.xlsx)
-# ---------------------------------------------------------------------------------------------
 
 def _bucket(label):
     s = str(label).strip()
@@ -37,8 +29,6 @@ def _is_total(label):
 
 
 def parse_cde_file(raw_bytes, file_name):
-    """First column = TRM10 tier (1-20); other headers = Times Mailed 0-8 / 9+; values = Count
-    Distinct EPIN. Total rows/columns are ignored. Returns (valid cells, warnings, total cells)."""
     if file_name.lower().endswith((".xlsx", ".xls")):
         wide = pd.read_excel(io.BytesIO(raw_bytes))
     else:
@@ -68,14 +58,8 @@ def parse_cde_file(raw_bytes, file_name):
     valid["TRM10_TIER"] = valid["TRM10_TIER"].astype(int)
     return valid, warnings, total
 
-# ---------------------------------------------------------------------------------------------
-# Sections
-# ---------------------------------------------------------------------------------------------
 
 def _segment_inputs(session, campaign, segment_id):
-    """Rate Adjustment, Seasonality, Unwind Rate Adjustment, Unit Cost, CPP. Prepopulated from the
-    campaign's latest assumptions where a campaign-level counterpart exists (CPP, Unit Cost); the
-    segment-only fields have nothing to inherit and start blank."""
     definitions = repository.assumption_definitions(session)
     defs = definitions[definitions["SEGMENT_COLUMN"].notna() & definitions["ENTERED_ON"].isin(["SEGMENT_VIEWER", "BOTH"])
                         & (definitions["ASSUMPTION_LEVEL"] != "CAMPAIGN")]
@@ -97,8 +81,6 @@ def _segment_inputs(session, campaign, segment_id):
             suffix = validation.unit_suffix(d)
             segment_value = stored.get(d["SEGMENT_COLUMN"])
             campaign_column = d.get("CAMPAIGN_COLUMN")
-            # ui.num(), not a bare `is not None` -- a NULL override comes back from to_dict() as
-            # NaN, which `is not None` would treat as set.
             default = segment_value if ui.num(segment_value) is not None else (
                 campaign_values.get(campaign_column) if campaign_column else None)
             values[code] = col.number_input(
@@ -178,7 +160,6 @@ def _pivot_pct(frame, value_col="SELECTION_PERCENTAGE"):
 
 
 def _selection_section(session, campaign, segment_id):
-    """Selection % input grid (spec 7.3) + Save Selections (spec 7.4). Returns pending change count."""
     cid, locked = campaign["id"], campaign["locked"]
     working = repository.selection_working(session, cid, segment_id)
     st.markdown("**1. Selection % (input)**")
@@ -214,7 +195,6 @@ def _selection_section(session, campaign, segment_id):
         state["actions"].append({"ACTION_TYPE": "CELL_EDIT", "CHANGED_CELL_COUNT": changed})
         state["grid"] = edited.fillna(0)
 
-    # Excel-like range tools (true click-drag fill is not available in st.data_editor).
     tiers, buckets = list(state["grid"].index), list(state["grid"].columns)
     with st.expander("Apply % to range / fill rows or columns / clear", expanded=True):
         c1, c2, c3, c4, c5 = st.columns(5)
@@ -247,7 +227,6 @@ def _selection_section(session, campaign, segment_id):
             st.session_state.pop(state_key, None)
             st.rerun()
 
-    # Styled read-only copy, since st.data_editor can't show cell colors itself.
     base_aligned = base.reindex_like(state["grid"]).fillna(0)
     is_unsaved = (state["grid"] - base_aligned).abs() > 1e-9
     is_saved_nonzero = (~is_unsaved) & (base_aligned > 0)
@@ -259,7 +238,6 @@ def _selection_section(session, campaign, segment_id):
     st.dataframe(state["grid"].style.format("{:.2f}%").apply(lambda _: highlight, axis=None),
                  height=ui.grid_height(state["grid"]), key=f"sv_sel_view_{cid}_{segment_id}", use_container_width=False)
 
-    # Diff against the stored working grid.
     lookup = working.assign(TIMES_MAILED_BUCKET=working["TIMES_MAILED_BUCKET"].astype(str)) \
         .set_index(["RESPONSE_MODEL_TIER", "TIMES_MAILED_BUCKET"])
     changes = []
@@ -347,8 +325,6 @@ def _calculated_grids(session, campaign, segment_id, version, pending):
         "booked_post": ("EXPECTED_UNWINDS_SELECTED", "BOOKED_PRE_UNWIND_SELECTED"),
         "booked_post_universe": ("EXPECTED_UNWINDS_UNIVERSE", "BOOKED_PRE_UNWIND_UNIVERSE"),
     }
-    # CSS lets each row's st.columns block overflow (one shared horizontal scrollbar per row)
-    # instead of clipping each grid to an equal column width.
     st.markdown("""
     <style>
     div[class*="st-key-grid_row_"] > div[data-testid="stHorizontalBlock"] {

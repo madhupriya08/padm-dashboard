@@ -1,5 +1,3 @@
-"""Every PADM formula, in calculation order. Mirrors VW_PADM_SEGMENT_CALCULATION_CURRENT -- keep in sync."""
-
 import numpy as np
 import pandas as pd
 
@@ -8,7 +6,6 @@ EMS_POC_BLANKET_RATE = 0.05
 
 
 def safe_div(numerator, denominator):
-    """Division where a zero/NULL denominator gives NULL (displayed as '-')."""
     num = pd.to_numeric(numerator, errors="coerce")
     den = pd.to_numeric(denominator, errors="coerce")
     if np.isscalar(den):
@@ -17,7 +14,6 @@ def safe_div(numerator, denominator):
 
 
 def sql_round(values):
-    """Snowflake ROUND(x, 0): half away from zero."""
     v = pd.to_numeric(values, errors="coerce")
     return np.sign(v) * np.floor(np.abs(v) + 0.5)
 
@@ -29,8 +25,6 @@ def _col(cells, name, default=0.0):
 
 
 def calculate(cells, selected_quantity=None):
-    """Recomputes every derived column. selected_quantity (Series aligned to cells), if given,
-    overrides the computed Selected Quantity -- the Final Version."""
     out = cells.copy()
     ems = _col(out, "EMS_REDUCTION_RATE", np.nan).fillna(EMS_POC_BLANKET_RATE)
     selection = _col(out, "SELECTION_PERCENTAGE").fillna(0)
@@ -70,7 +64,6 @@ def calculate(cells, selected_quantity=None):
     return out
 
 
-# (key, title, value column, display format, formula caption, ratio=(numerators, denominators) or None)
 GRIDS = [
     ("mku", "CDE Volume", "CDE_VOLUME", "localized",
      "CDE Volume = loaded CDE volume (Count Distinct EPIN)", None),
@@ -127,7 +120,6 @@ GRIDS = [
      "Selected Booked Post-Unwind = Booked Pre-Unwind x (1 - Effective Unwind Rate)", None),
 ]
 
-# Grid keys (from GRIDS) grouped into side-by-side display rows.
 GRID_ROWS = [
     ["mku", "post_ems", "selected"],
     ["base_nrr", "eff_nrr", "selected_nrr"],
@@ -148,8 +140,6 @@ def _ordered(pivoted):
 
 
 def pivot_grid(cells, value_col, ratio=None):
-    """Tier x Times Mailed grid with Total row/column. Rates/CPAs use weighted totals
-    (sum(numerators) / sum(denominators)); division by zero -> NaN (rendered '-')."""
     if cells.empty:
         return pd.DataFrame()
     cells = cells.copy()
@@ -179,7 +169,6 @@ def pivot_grid(cells, value_col, ratio=None):
 
 
 def totals(cells):
-    """Headline totals for a segment (weighted rates)."""
     s = {c: pd.to_numeric(cells[c], errors="coerce").fillna(0).sum() for c in (
         "SELECTED_QUANTITY", "BOOKED_PRE_UNWIND_SELECTED", "EXPECTED_UNWINDS_SELECTED",
         "BOOKED_POST_UNWIND_SELECTED", "MARKETING_COST_SELECTED", "BOOKING_COST_SELECTED")}

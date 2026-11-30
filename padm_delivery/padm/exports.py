@@ -1,5 +1,3 @@
-"""Executive-friendly Excel / PDF exports of the signature page (spec 8.2)."""
-
 import html
 import io
 
@@ -45,12 +43,6 @@ def to_excel(frame, title, subtitle):
 
 
 def pre_signature_to_excel(frame, row_colors, merge_ranges, title, subtitle):
-    """Like to_excel(), but colors each row's full background (row_colors: one hex string or None
-    per row, same order as frame) and merges a column's cells across the given ranges
-    (merge_ranges: {column_name: [(first_row, last_row), ...]}, 0-based/inclusive) -- this is the
-    one export (unlike the live editable grid) that can show the Matrix Creation Tool's real
-    per-row fill and merged Volume column exactly, since Excel doesn't share Streamlit's
-    data_editor limitation on per-cell styling."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
@@ -96,7 +88,6 @@ def pre_signature_to_excel(frame, row_colors, merge_ranges, title, subtitle):
 
 
 def to_pdf(frame, title, subtitle):
-    """Landscape PDF via reportlab; returns None when reportlab isn't installed."""
     try:
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import landscape, legal
@@ -126,7 +117,6 @@ def to_pdf(frame, title, subtitle):
 
 
 def to_html(frame, title, subtitle):
-    """Print-to-PDF fallback when reportlab isn't available."""
     rows = "".join(
         f"<tr class='{'t' if is_total_label(r[0]) else ''}'>" + "".join(f"<td>{html.escape(str(v))}</td>" for v in r) + "</tr>"
         for r in frame.itertuples(index=False)

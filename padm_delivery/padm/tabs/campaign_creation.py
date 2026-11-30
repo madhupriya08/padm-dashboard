@@ -1,6 +1,3 @@
-"""Tab 1 -- Campaign Creation: discover ACM offers, create/activate, select, status flow. Main and
-Remail for one chosen month are created together in a single action -- no separate Type selector."""
-
 import datetime as dt
 
 import streamlit as st

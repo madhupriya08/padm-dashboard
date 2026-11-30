@@ -1,8 +1,3 @@
-"""Signature Page / Signature Page 2 (Tabs 2 and 7): the live calculated view, running a
-calculation snapshot, and generating the immutable Signature Page 2 snapshot. Direct SQL
-throughout -- see docs/PADM_ARCHITECTURE_REFERENCE.md for the stored-procedure-to-function
-mapping."""
-
 import uuid
 
 from padm.db import SCHEMA, ProcedureError, df, exec_sql, transaction
@@ -50,8 +45,6 @@ def latest_calculation_run(session, campaign_id):
 
 
 def run_calculation(session, campaign_id):
-    """Snapshots VW_PADM_SEGMENT_CALCULATION_CURRENT into a new DM_PADM_CALCULATION_RUN/
-    CALCULATION_CELL set. Returns (run_id, cell_count)."""
     rows = session.sql(
         f"SELECT STATUS, CURRENT_WORKING_VERSION_NUMBER FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
         params=[campaign_id],
@@ -129,8 +122,6 @@ def run_calculation(session, campaign_id):
 
 
 def generate_signature_page_2(session, campaign_id, calculation_run_id):
-    """Wraps VW_PADM_SIGNATURE_PAGE_ALL's INSERT with version numbering and a completed-run
-    guard; moves the campaign to PENDING_APPROVAL."""
     rows = session.sql(f"SELECT STATUS FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
                         params=[campaign_id]).collect()
     if not rows:
@@ -224,6 +215,3 @@ def generate_signature_page_2(session, campaign_id, calculation_run_id):
     return f"Signature Page 2 version {next_version} created ({row_count} rows). Status: PENDING_APPROVAL."
 
 
-# ===========================================================================
-# Assumptions (Tabs 2, 4, 6)
-# ===========================================================================

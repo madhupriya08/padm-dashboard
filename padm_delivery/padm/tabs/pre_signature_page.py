@@ -1,11 +1,3 @@
-"""Pre Signature Page: live ACM offer data in Matrix Creation Tool column order, plus 3 tracking
-fields -- Volume, Quantity, Owner/Approver -- carried forward from the previous campaign until
-saved here. Main and Remail for the same month are two separate, color-coded tables (not combined
-into one); one Change Reason and Save covers both. Saving routes each offer back to its own
-campaign, skipping one that's APPROVED. Quantity is one combined field: a value ending in "%" is a
-percentage of that row's Volume, otherwise a flat amount -- whichever isn't typed is derived from
-the other where possible."""
-
 import datetime as dt
 
 import streamlit as st
@@ -24,15 +16,12 @@ OVER_ALLOCATED_TOLERANCE = 1e-6
 
 
 def _text(value):
-    """None/NaN -> ""; everything else -> a plain stripped string."""
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return ""
     return str(value).strip()
 
 
 def _display_text(value, parser, formatter):
-    """Like _text(), but formats a clean number through `formatter`; a free-text value is left
-    exactly as typed."""
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return ""
     parsed = parser(value)
@@ -40,7 +29,6 @@ def _display_text(value, parser, formatter):
 
 
 def _saved_quantity_display(saved_pct, saved_units):
-    """Combined Quantity display from whichever saved column is set; % takes precedence."""
     pct_text = _display_text(saved_pct, ui.parse_percent, ui.format_percent)
     if pct_text:
         return pct_text
@@ -48,10 +36,6 @@ def _saved_quantity_display(saved_pct, saved_units):
 
 
 def _color_sections(segments, descriptions):
-    """One id per contiguous run of rows sharing the same Matrix color (ui.segment_color()) --
-    the color-coded "section" whose Volume is entered once, on its first row, and shared by every
-    row in it (matching the Matrix tool's merged-cell Volume column). Returns (section_id per row,
-    is_first_row_of_section per row)."""
     ids, is_first, current_id, prev_color = [], [], -1, object()
     for s, d in zip(segments, descriptions):
         color = ui.segment_color(s, d)
@@ -65,8 +49,6 @@ def _color_sections(segments, descriptions):
 
 
 def _section_ranges(section_ids):
-    """(first_index, last_index) per contiguous run in section_ids, 0-based inclusive -- the Excel
-    export merges a column's cells across each of these ranges."""
     ranges, start = [], 0
     for i in range(1, len(section_ids) + 1):
         if i == len(section_ids) or section_ids[i] != section_ids[start]:
@@ -76,8 +58,6 @@ def _section_ranges(section_ids):
 
 
 def _campaign_dict(row):
-    """Same shape ui.campaign_context() returns, built from a campaigns_for_month() row instead
-    of the session-state-active campaign."""
     return {
         "id": row["CAMPAIGN_ID"],
         "name": row["CAMPAIGN_DISPLAY_NAME"],
@@ -92,8 +72,6 @@ def _campaign_dict(row):
 
 
 def _month_picker(session):
-    """Independent of whichever campaign is active elsewhere in the app (st.session_state) --
-    defaults to that campaign's month if one is active, otherwise the current month."""
     default_month = dt.date.today().replace(day=1)
     active_id = st.session_state.get(ui.CAMPAIGN_KEY)
     if active_id:
@@ -120,7 +98,7 @@ def render(session):
         return
 
     campaigns = [_campaign_dict(found.iloc[i]) for i in range(len(found))]
-    campaign = campaigns[0]  # Main sorts first when both exist (campaigns_for_month's ORDER BY)
+    campaign = campaigns[0]
     campaign_ids = [c["id"] for c in campaigns]
     locked = all(c["locked"] for c in campaigns)
 
@@ -147,7 +125,6 @@ def render(session):
         return
     rows = rows.copy()
     # VW_PADM_SIGNATURE_PAGE_LIVE groups by segment as well as offer -- collapse to one row per
-    # offer, since these tracking fields are offer-grain, before anything keys off CAMPAIGN_OFFER_ID.
     if "CAMPAIGN_OFFER_ID" in rows.columns:
         rows = rows.drop_duplicates(subset="CAMPAIGN_OFFER_ID", keep="first")
     rows["_SORT"] = [ui.segment_sort_rank(s, d) for s, d in
@@ -160,13 +137,10 @@ def render(session):
         last_saved_row = current.sort_values("CREATED_TS").iloc[-1]
         st.caption(f"Last saved {last_saved_row['CREATED_TS']} by {last_saved_row['CREATED_BY']}.")
         # A prior save may have already left more than one IS_CURRENT row for the same offer --
-        # keep the most recent so a read never hands back a Series where a scalar is expected.
         current = current.sort_values("CREATED_TS").drop_duplicates(
             subset="CAMPAIGN_OFFER_ID", keep="last").drop(columns=["CREATED_TS", "CREATED_BY"])
     current_by_offer = current.set_index("CAMPAIGN_OFFER_ID") if not current.empty else current
 
-    # Each active campaign has its own "previous campaign" (same type, prior month) -- look each up
-    # separately and combine, keyed by OFFER_RESERVATION_CODE.
     prior_frames = [repository.previous_pre_signature_detail(session, cid) for cid in campaign_ids]
     prior_frames = [p for p in prior_frames if not p.empty]
     prior = pd.concat(prior_frames, ignore_index=True) if prior_frames else pd.DataFrame()
@@ -187,7 +161,6 @@ def render(session):
         saved[col] = [value_for(i, col) for i in rows.index]
 
     # PROGRAM_CODE's source column may come back as PROGRAM instead, depending on how the view's
-    # alias was written in Snowsight -- check both names rather than assuming one.
     PROGRAM_ALIASES = {"PROGRAM_CODE": ("PROGRAM_CODE", "PROGRAM")}
 
     def _matrix_source(source):
@@ -231,9 +204,6 @@ def render(session):
             continue
 
         # Volume is a color-section value, not a per-offer one -- blank it on every row but the
-        # first in each section (Streamlit's data_editor can't lock individual cells, only whole
-        # columns, so this is a display convention: whatever a non-first row shows is overridden
-        # below by its section's first-row value before anything is saved).
         section_ids, first_in_section = _color_sections(
             type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index)),
             type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index)),
@@ -262,7 +232,7 @@ def render(session):
             pct = ui.parse_percent(qty_text) if is_percent else None
             units = None if is_percent else ui.parse_volume(qty_text)
             if pct is None and units is None:
-                continue  # free text -- doesn't consume any of the row's volume, left as typed
+                continue
             if pct is not None:
                 final_pct.loc[i] = ui.format_percent(pct)
                 if volume is not None:
@@ -316,9 +286,6 @@ def render(session):
             ui.run_action(SCOPE, lambda: repository.save_pre_signature_detail(
                 session, payload, reason.strip()))
 
-    # expanded=True: a collapsed expander re-closes on every rerun (Streamlit has no memory of
-    # whether the user had it open), which looked exactly like "saving doesn't update the audit"
-    # when really the data was fresh but the expander had just snapped shut.
     with st.expander("Change audit (saves, and ACM refreshes picked up by the daily check)", expanded=True):
         changes = pd.concat(
             [repository.change_history(session, cid) for cid in campaign_ids], ignore_index=True

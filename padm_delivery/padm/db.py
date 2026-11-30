@@ -1,5 +1,3 @@
-"""Snowflake access helpers. SQL uses named placeholders %(name)s; reads are cached and cleared on write."""
-
 import re
 from contextlib import contextmanager
 
@@ -13,11 +11,10 @@ READ_CACHE_TTL_SECONDS = 30
 
 
 class ProcedureError(RuntimeError):
-    """A SP_PADM_* procedure refused the request (its message starts with 'ERROR: ')."""
+    pass
 
 
 def _to_python(value):
-    """numpy/pandas scalars -> plain Python so the connector can bind them."""
     if hasattr(value, "item") and not isinstance(value, (str, bytes)):
         try:
             return value.item()
@@ -57,7 +54,6 @@ def exec_sql(session, sql, params=None):
 
 
 def call_proc(session, proc_name, params):
-    """CALL a procedure; raises ProcedureError when it returns an 'ERROR: ...' message."""
     placeholders = ", ".join(["?"] * len(params))
     rows = session.sql(
         f"CALL {SCHEMA}.{proc_name}({placeholders})", params=[_to_python(p) for p in params]
@@ -70,13 +66,11 @@ def call_proc(session, proc_name, params):
 
 
 def rows_affected(rows, kind):
-    """kind: 'inserted' / 'updated' / 'deleted'."""
     return int(rows[0].as_dict().get(f"number of rows {kind}", 0)) if rows else 0
 
 
 @contextmanager
 def transaction(session):
-    """Explicit transaction for multi-statement writes -- not for CALLs, procedures manage their own."""
     session.sql("BEGIN").collect()
     try:
         yield

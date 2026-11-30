@@ -1,7 +1,3 @@
-"""Tab 5 -- Population Description: pick one or more segments, give them a shared free-text
-population-description label, and set each segment's own offers. An offer may belong to several
-segments, so the Grand Total can exceed the distinct offers mailed."""
-
 import pandas as pd
 import streamlit as st
 

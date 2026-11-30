@@ -1,7 +1,3 @@
-"""Tab 2 -- Signature Page: ACM-only, read-only starting shell, plus CPP -- the one field the
-sign-off proposal has as a manual input entered directly on this page (not derived/assumption-
-driven like the rest). Saved per segment via repository.save_segment_cpp_override()."""
-
 import streamlit as st
 
 from padm import repository, ui, validation

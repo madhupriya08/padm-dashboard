@@ -1,8 +1,3 @@
-"""Shared, cross-domain helpers used by every padm.repository submodule: the value-list SQL
-builder, the APPROVED-campaign write guard, and the audit-trail writer. Every other submodule
-imports from this one; this one imports from nothing else in the package, to keep the import
-graph a simple star with no cycles."""
-
 import json
 
 from padm.db import SCHEMA, ProcedureError, exec_sql
@@ -17,8 +12,6 @@ def _values(row_count, column_count):
 
 
 def _assert_editable(session, campaign_id):
-    """Inlines the STATUS lookup instead of calling campaign.campaign_status() -- every other
-    submodule imports from this one, not the reverse, so this avoids a circular import."""
     rows = session.sql(f"SELECT STATUS FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
                         params=[campaign_id]).collect()
     status = rows[0][0] if rows else None
@@ -30,7 +23,6 @@ def _assert_editable(session, campaign_id):
 
 def _change_event(session, campaign_id, entity_type, entity_id, change_type, before, after, reason):
     # CHANGED_BY/CHANGED_AT set explicitly -- relying on a table default for these left them blank
-    # on the Campaign and Pre Signature Page audit expanders.
     exec_sql(
         session,
         f"""
@@ -45,7 +37,4 @@ def _change_event(session, campaign_id, entity_type, entity_id, change_type, bef
          "a": json.dumps(after, default=str) if after is not None else None, "r": reason},
     )
 
-# ===============================================================================================
-# Campaign (Tab 1) and header
-# ===============================================================================================
 

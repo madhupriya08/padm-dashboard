@@ -1,6 +1,3 @@
-"""UI pieces shared by every tab: header bar, read-only lock, actions/flash messages, change
-reason boxes, Tier x Times Mailed grids and the signature-page table."""
-
 import math
 import re
 import traceback
@@ -22,15 +19,12 @@ STATUS_ROW_COLOR = {
 
 
 def status_badge(status):
-    """HTML pill for a campaign STATUS value; caller renders with unsafe_allow_html=True."""
     color = STATUS_ROW_COLOR.get(status, "#e0e0e0")
     return (f'<span style="background:{color}; color:#1a2b3c; padding:0.15rem 0.65rem; '
             f'border-radius:999px; font-weight:700; font-size:0.82rem; white-space:nowrap;">{status}</span>')
 
 
 def type_section_header(campaign_type, title):
-    """Colored section heading (left border + badge) for Main vs. Remail content shown side by
-    side; caller renders with unsafe_allow_html=True."""
     color = TYPE_COLOR.get(campaign_type, "#e0e0e0")
     label = TYPE_LABELS.get(campaign_type, campaign_type)
     return (f'<div style="border-left: 6px solid {color}; padding: 0.3rem 0.8rem; margin: 0.6rem 0; '
@@ -40,20 +34,13 @@ def type_section_header(campaign_type, title):
 
 
 def style_status_column(frame, status_col="STATUS"):
-    """Styler that colors only the STATUS column's background by its value."""
     def row_style(row):
         color = STATUS_ROW_COLOR.get(row[status_col], "")
         return [f"background-color: {color}" if col == status_col and color else "" for col in frame.columns]
     return frame.style.apply(row_style, axis=1)
 
 
-# ---------------------------------------------------------------------------
-# Campaign context + header (spec 1.2)
-# ---------------------------------------------------------------------------
-
-
 def campaign_context(session):
-    """The campaign selected on Tab 1 as a dict, or None."""
     campaign_id = st.session_state.get(CAMPAIGN_KEY)
     if not campaign_id:
         return None
@@ -110,7 +97,6 @@ def header_bar(campaign):
 
 
 def require_campaign(session, need_activation=True):
-    """Gate for Tabs 2-7: returns the campaign (after drawing the header) or None."""
     campaign = campaign_context(session)
     if campaign is None:
         st.info("Select or create a campaign on the **Campaign** tab to unlock this tab.",
@@ -121,11 +107,6 @@ def require_campaign(session, need_activation=True):
         st.warning("This campaign is NEW: activate it on the Campaign tab to snapshot its ACM offers.")
         return None
     return campaign
-
-
-# ---------------------------------------------------------------------------
-# Actions + flash messages (messages survive the st.rerun() after a write)
-# ---------------------------------------------------------------------------
 
 
 def flash(scope, message, kind="success"):
@@ -147,7 +128,6 @@ def is_debug():
 
 
 def maybe_show_traceback():
-    """Call right after st.error(); shows the full traceback when debug mode is on."""
     if is_debug():
         with st.expander("Debug: full traceback", expanded=True):
             st.code(traceback.format_exc())
@@ -159,9 +139,6 @@ def _show_error(exc):
 
 
 def run_action(scope, action, success_message=None, on_success=None):
-    """Runs a write; on success flashes the message and reruns. Errors are shown inline, inputs kept.
-    The spinner gives visible feedback for the length of a multi-statement write (e.g. Activate's
-    snapshot transaction) so there's no silent gap that invites a refresh or a second click."""
     try:
         with st.spinner("Saving..."):
             result = action()
@@ -204,10 +181,6 @@ def num(value):
         return None
 
 
-# ---------------------------------------------------------------------------
-# Tier x Times Mailed grids (spec 7.2)
-# ---------------------------------------------------------------------------
-
 _FORMATS = {
     "localized": "{:,.0f}",
     "percent": "{:.2%}",
@@ -222,7 +195,6 @@ def grid_height(grid, extra_rows=0):
 
 
 def _grid_cell_text(value, fmt):
-    """NULL and exact-zero cells render blank, not '0' / '0.00%' / '-'."""
     if value is None or (isinstance(value, float) and math.isnan(value)) or pd.isna(value):
         return ""
     try:
@@ -235,7 +207,6 @@ def _grid_cell_text(value, fmt):
 
 
 def styled(grid, fmt, highlight=None):
-    """Styler: blank for NULL/zero cells, optional per-cell background (DataFrame of CSS)."""
     styler = grid.style.format(lambda v: _grid_cell_text(v, fmt))
     if highlight is not None:
         styler = styler.apply(lambda _: highlight.reindex_like(grid).fillna(""), axis=None)
@@ -262,11 +233,6 @@ def render_grid(cells, title, value_col, fmt, caption, ratio=None, extra_row=Non
         return grid
 
 
-# ---------------------------------------------------------------------------
-# Matrix Creation Tool column order / segment color coding -- Pre Signature Page
-# ---------------------------------------------------------------------------
-
-# (source column on VW_PADM_SIGNATURE_PAGE_LIVE, Matrix tool's label)
 MATRIX_COLUMNS = [
     ("MAIL_DATE", "Mail Date"),
     ("PROGRAM_CODE", "Program"),
@@ -286,7 +252,6 @@ MATRIX_COLUMNS = [
     ("UNDERWRITING_FLAG", "Underwriting Flag"),
 ]
 
-# Matrix tool's segment-to-color decision chain: first substring match wins.
 _SEGMENT_COLOR_CHAIN = [
     (lambda seg, desc: "mla" in desc and "expansion" in seg, "#B8CCE4"),
     (lambda seg, desc: "mla" in desc, "#FCD5B4"),
@@ -309,7 +274,6 @@ _SEGMENT_COLOR_CHAIN = [
     (lambda seg, desc: "tu remail" in seg, "#D9E1F2"),
 ]
 def segment_color(segment, description=""):
-    """Hex background color for a Matrix-tool-style segment name, or None if no rule matches."""
     seg, desc = str(segment or "").lower(), str(description or "").lower()
     for rule, color in _SEGMENT_COLOR_CHAIN:
         if rule(seg, desc):
@@ -317,15 +281,11 @@ def segment_color(segment, description=""):
     return None
 
 
-
 _VOLUME_SHORTHAND = re.compile(r"^\$?([0-9]*\.?[0-9]+)\s*(k|m|mm)?$", re.IGNORECASE)
 _VOLUME_TOKEN = re.compile(r"\$?([0-9][0-9,]*\.?[0-9]*)\s*(k|mm|m)\b", re.IGNORECASE)
 
 
 def parse_volume(text):
-    """'160k' -> 160000.0, '2.7mm' -> 2700000.0, '165,000'/'165000' -> 165000.0. Also handles a full
-    Matrix-tool label pasted whole (e.g. '530-549 184k') by taking its trailing K/M/MM number.
-    Returns None if nothing recognizable is found."""
     if text is None:
         return None
     s = str(text).strip()
@@ -350,7 +310,6 @@ def parse_volume(text):
 
 
 def format_volume(value):
-    """Formats a raw number back to a plain, comma-separated string for display/editing."""
     value = num(value)
     return "" if value is None else f"{value:,.0f}"
 
@@ -359,8 +318,6 @@ _PERCENT_SHORTHAND = re.compile(r"^([0-9]*\.?[0-9]+)\s*%?$")
 
 
 def parse_percent(text):
-    """'50%' or '50' -> 50.0. Returns None for blank or non-clean-number text (combined/free-text
-    entries are intentionally left uncalculated)."""
     if text is None:
         return None
     s = str(text).strip()
@@ -371,7 +328,6 @@ def parse_percent(text):
 
 
 def format_percent(value):
-    """Formats a number back to a plain percentage string, e.g. 50.0 -> '50%', 33.33 -> '33.33%'."""
     value = num(value)
     if value is None:
         return ""
@@ -380,7 +336,6 @@ def format_percent(value):
 
 
 def segment_sort_rank(segment, description=""):
-    """Sort key matching the color chain's priority order; unmatched segments sort last."""
     seg, desc = str(segment or "").lower(), str(description or "").lower()
     for i, (rule, _) in enumerate(_SEGMENT_COLOR_CHAIN):
         if rule(seg, desc):
@@ -388,11 +343,6 @@ def segment_sort_rank(segment, description=""):
     return len(_SEGMENT_COLOR_CHAIN)
 
 
-# ---------------------------------------------------------------------------
-# Signature page table (spec 3.2 column order) -- Tabs 2 and 7
-# ---------------------------------------------------------------------------
-
-# (source column, label, format, calculated?)
 SIGNATURE_COLUMNS = [
     ("SEGMENT_DESCRIPTION", "Segment Description", None, False),
     ("ANNUAL_FEE", "AF", None, False),
@@ -438,7 +388,6 @@ def _fmt(value, fmt):
 
 
 def signature_totals(rows):
-    """Subtotal row: sums for volumes/costs, weighted ratios for rates and CPAs."""
     def s(col):
         return pd.to_numeric(rows[col], errors="coerce").fillna(0).sum() if col in rows.columns else 0.0
 
@@ -458,7 +407,6 @@ def signature_totals(rows):
 
 
 def signature_display(rows, mask_calculated=False):
-    """rows -> display frame with spec labels/order. mask_calculated shows 'pending' (Tab 2)."""
     out = pd.DataFrame(index=rows.index)
     for source, label, fmt, calculated in SIGNATURE_COLUMNS:
         if mask_calculated and calculated:
@@ -484,8 +432,6 @@ def totals_display(totals, label, mask_calculated=False):
     return pd.DataFrame([row])
 
 
-# Columns whose real value is per-SEGMENT, not per-offer -- identical across every offer row
-# in the same segment. Everything else in SIGNATURE_COLUMNS is a real per-offer attribute.
 SEGMENT_LEVEL_COLUMNS = {
     "QUANTITY", "NBR", "BOARDS", "CPP", "MARKETING_EXPENSE", "UNWIND_RATE", "PRE_UNWIND_CPA",
     "POST_UNWIND_CPA", "TIMES_MAILED_0_PERCENTAGE", "TIERS", "POST_UNWIND_BOARDS",
@@ -494,10 +440,6 @@ SEGMENT_LEVEL_COLUMNS = {
 
 
 def collapse_to_segment(rows):
-    """Collapses to one row per segment, not one per offer -- summing segment-level columns per-offer
-    would otherwise inflate GRAND TOTAL by the segment's offer count. Offer-level columns that vary
-    within a segment are shown as a distinct-value summary instead of picking one and discarding
-    the rest."""
     if rows.empty or "SEGMENT_ID" not in rows.columns:
         return rows
     with_segment = rows[rows["SEGMENT_ID"].notna()].copy()
@@ -527,7 +469,6 @@ def collapse_to_segment(rows):
 
 
 def signature_frame(rows, mask_calculated=False, group_by_population=False):
-    """Display frame: flat + grand total, or population groups with sub-totals + grand total."""
     if not group_by_population:
         return pd.concat([signature_display(rows, mask_calculated),
                            totals_display(signature_totals(rows), "GRAND TOTAL", mask_calculated)], ignore_index=True)
@@ -546,7 +487,6 @@ def is_total_label(text):
 
 
 def render_signature_page(rows, key, mask_calculated=False, group_by_population=False):
-    """Flat table (Tab 2) or grouped by population description with sub-totals (Tab 7)."""
     config = {"Segment Description": st.column_config.TextColumn("Segment Description", pinned=True)}
     frame = signature_frame(rows, mask_calculated, group_by_population)
 
