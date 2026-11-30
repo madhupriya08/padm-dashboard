@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 
 import streamlit as st
 import pandas as pd
@@ -6,6 +7,13 @@ import pandas as pd
 from padm import exports, repository, ui
 
 SCOPE = "pre_signature_page"
+FIELD_LABELS = {
+    "TOTAL_AVAILABLE_VOLUME": "Volume", "QUANTITY_PERCENTAGE": "Quantity %",
+    "QUANTITY_UNITS": "Quantity", "OWNER_APPROVER": "Owner/Approver", "STATUS": "Status",
+    "SOURCE_VERSION_NUMBER": "Source Version", "REPORTING_MONTH": "Reporting Month",
+    "CAMPAIGN_TYPE": "Campaign Type", "CAMPAIGN_DISPLAY_NAME": "Campaign Name",
+    "SOURCE_MIN_MAIL_DATE": "Mail Date (Min)", "SOURCE_MAX_MAIL_DATE": "Mail Date (Max)",
+}
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
           "October", "November", "December"]
 NEW_COLUMNS = ["TOTAL_AVAILABLE_VOLUME", "QUANTITY_PERCENTAGE", "QUANTITY_UNITS", "OWNER_APPROVER"]
@@ -55,6 +63,37 @@ def _section_ranges(section_ids):
             ranges.append((start, i - 1))
             start = i
     return ranges
+
+
+def _readable_changes(changes):
+    """Change Audit's raw BEFORE_VALUE/AFTER_VALUE JSON, turned into a plain "what changed" line
+    per row -- the technical JSON itself stays in DM_PADM_CHANGE_EVENT, this is only the display."""
+    def _parse(value):
+        if value is None or (isinstance(value, float) and pd.isna(value)):
+            return {}
+        try:
+            return json.loads(value)
+        except (TypeError, ValueError):
+            return {}
+
+    def _diff_text(row):
+        before, after = _parse(row["BEFORE_VALUE"]), _parse(row["AFTER_VALUE"])
+        keys = list(after.keys()) if after else list(before.keys())
+        diffs = []
+        for key in keys:
+            old, new = before.get(key), after.get(key)
+            if old == new:
+                continue
+            label = FIELD_LABELS.get(key, key)
+            diffs.append(f"{label}: {old if old is not None else '--'} -> {new if new is not None else '--'}")
+        return "; ".join(diffs) if diffs else "(no field-level change)"
+
+    out = changes.copy()
+    out["What Changed"] = out.apply(_diff_text, axis=1)
+    return out.drop(columns=["BEFORE_VALUE", "AFTER_VALUE"]).rename(columns={
+        "CHANGED_AT": "Changed At", "CHANGED_BY": "Changed By", "ENTITY_TYPE": "Entity",
+        "CHANGE_TYPE": "Change Type", "CHANGE_REASON": "Reason",
+    })
 
 
 def _campaign_dict(row):
@@ -172,6 +211,12 @@ def render(session):
     frame = pd.DataFrame(index=rows.index)
     for source, label in ui.MATRIX_COLUMNS:
         frame[label] = _matrix_source(source)
+    if "Segment" in frame.columns:
+        def _segment_cell(s, d):
+            emoji = ui.segment_color_emoji(s, d)
+            return (f"{emoji} " if emoji else "") + _text(s)
+        frame["Segment"] = [_segment_cell(s, d) for s, d in
+                             zip(rows.get("ACM_SEGMENT", ""), rows.get("SEGMENT_DESCRIPTION", ""))]
     frame[VOL_LABEL] = saved["TOTAL_AVAILABLE_VOLUME"].map(ui.format_volume)
     frame[QTY_LABEL] = [_saved_quantity_display(saved.loc[i, "QUANTITY_PERCENTAGE"],
                                                  saved.loc[i, "QUANTITY_UNITS"]) for i in rows.index]
@@ -291,5 +336,5 @@ def render(session):
             [repository.change_history(session, cid) for cid in campaign_ids], ignore_index=True
         ) if campaign_ids else pd.DataFrame()
         if not changes.empty:
-            changes = changes.sort_values("CHANGED_AT", ascending=False)
+            changes = _readable_changes(changes.sort_values("CHANGED_AT", ascending=False))
         st.dataframe(changes, hide_index=True) if not changes.empty else st.caption("No changes recorded yet.")

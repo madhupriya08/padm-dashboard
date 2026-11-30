@@ -1,3 +1,4 @@
+import colorsys
 import math
 import re
 import traceback
@@ -292,6 +293,32 @@ def segment_color(segment, description=""):
         if rule(seg, desc):
             return color
     return None
+
+
+_EMOJI_HUE_PALETTE = [
+    ("\U0001F7E5", 0 / 360),
+    ("\U0001F7E7", 30 / 360),
+    ("\U0001F7E8", 60 / 360),
+    ("\U0001F7E9", 120 / 360),
+    ("\U0001F7E6", 220 / 360),
+    ("\U0001F7EA", 285 / 360),
+]
+
+
+def segment_color_emoji(segment, description=""):
+    hex_color = segment_color(segment, description)
+    if hex_color is None:
+        return ""
+    r, g, b = int(hex_color[1:3], 16) / 255, int(hex_color[3:5], 16) / 255, int(hex_color[5:7], 16) / 255
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    if s < 0.04:
+        return "⬜" if v > 0.75 else ("⬛" if v < 0.4 else "\U0001F7EB")
+    best_emoji, best_dist = "", None
+    for emoji, hue in _EMOJI_HUE_PALETTE:
+        dist = min(abs(h - hue), 1 - abs(h - hue))
+        if best_dist is None or dist < best_dist:
+            best_emoji, best_dist = emoji, dist
+    return best_emoji
 
 
 _VOLUME_SHORTHAND = re.compile(r"^\$?([0-9]*\.?[0-9]+)\s*(k|m|mm)?$", re.IGNORECASE)

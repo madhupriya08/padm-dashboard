@@ -361,12 +361,12 @@ def activate_campaign(session, campaign_id, reason):
                 f"""
                 INSERT INTO {SCHEMA}.DM_PADM_CHANGE_EVENT
                     (CHANGE_EVENT_ID, CAMPAIGN_ID, ENTITY_TYPE, ENTITY_ID, CHANGE_TYPE,
-                     BEFORE_VALUE, AFTER_VALUE, CHANGE_REASON)
+                     BEFORE_VALUE, AFTER_VALUE, CHANGE_REASON, CHANGED_BY, CHANGED_AT)
                 SELECT UUID_STRING(), %(campaign_id)s, 'CAMPAIGN_SOURCE_VERSION', %(source_version_id)s,
                        %(change_type)s, NULL,
                        OBJECT_CONSTRUCT('SOURCE_VERSION_NUMBER', %(next_version)s,
                                         'REPORTING_MONTH', %(reporting_month)s, 'CAMPAIGN_TYPE', %(type)s),
-                       %(reason)s
+                       %(reason)s, CURRENT_USER(), CURRENT_TIMESTAMP()
                 """,
                 {**binds, "change_type": "SOURCE_SNAPSHOT_REPAIRED" if status == "DRAFT" else "CAMPAIGN_ACTIVATED"},
             )
@@ -589,12 +589,12 @@ def reprocess_campaign(session, campaign_id, reason):
                 f"""
                 INSERT INTO {SCHEMA}.DM_PADM_CHANGE_EVENT
                     (CHANGE_EVENT_ID, CAMPAIGN_ID, ENTITY_TYPE, ENTITY_ID, CHANGE_TYPE,
-                     BEFORE_VALUE, AFTER_VALUE, CHANGE_REASON)
+                     BEFORE_VALUE, AFTER_VALUE, CHANGE_REASON, CHANGED_BY, CHANGED_AT)
                 SELECT UUID_STRING(), %(campaign_id)s, 'CAMPAIGN_SOURCE_VERSION', %(source_version_id)s,
                        'CAMPAIGN_REPROCESSED',
                        OBJECT_CONSTRUCT('STATUS', %(old_status)s, 'SOURCE_VERSION_NUMBER', %(old_version)s),
                        OBJECT_CONSTRUCT('STATUS', 'DRAFT', 'SOURCE_VERSION_NUMBER', %(next_version)s),
-                       %(reason)s
+                       %(reason)s, CURRENT_USER(), CURRENT_TIMESTAMP()
                 """,
                 {**binds, "old_status": status, "old_version": old_version_number},
             )
