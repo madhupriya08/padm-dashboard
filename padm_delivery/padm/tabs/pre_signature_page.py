@@ -3,6 +3,7 @@ import json
 
 import streamlit as st
 import pandas as pd
+from st_aggrid import AgGrid, DataReturnMode, GridOptionsBuilder, GridUpdateMode, JsCode
 
 from padm import exports, repository, ui
 
@@ -218,16 +219,6 @@ def render(session):
 
     st.subheader("Offers")
     reason = ui.reason_input(f"psp_reason_{campaign['id']}", disabled=locked)
-    editable_cols = {VOL_LABEL, QTY_LABEL, OWNER_LABEL}
-    column_config = {
-        VOL_LABEL: st.column_config.TextColumn(
-            VOL_LABEL, help="Entered once per color-coded section, on its first row -- every "
-            "other row in that section shares it. K/MM shorthand accepted (160k, 2.7mm, 165,000)."),
-        QTY_LABEL: st.column_config.TextColumn(
-            QTY_LABEL, help="A value ending in % for a percentage of this row's Volume (e.g. 45%), "
-            "or a plain number/K/MM for a flat amount (e.g. 160k)."),
-        OWNER_LABEL: st.column_config.TextColumn(OWNER_LABEL),
-    }
 
     payload = []
     for c in campaigns:
@@ -242,19 +233,50 @@ def render(session):
             st.caption("No offers.")
             continue
 
+        segments = type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index))
+        descriptions = type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index))
         # Volume is a color-section value, not a per-offer one -- blank it on every row but the
-        section_ids, first_in_section = _color_sections(
-            type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index)),
-            type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index)),
-        )
+        # first in each section; AgGrid's editable JS function (below) also locks those cells.
+        section_ids, first_in_section = _color_sections(segments, descriptions)
+        row_colors = [ui.segment_color(s, d) for s, d in zip(segments, descriptions)]
         type_frame = type_frame.copy()
         type_frame.loc[[i for i in type_rows.index if not first_in_section[i]], VOL_LABEL] = ""
 
-        edited = st.data_editor(
-            type_frame, hide_index=True, use_container_width=True,
-            disabled=[col for col in type_frame.columns if col not in editable_cols],
-            column_config=column_config, key=f"psp_editor_{c['id']}",
+        grid_frame = type_frame.copy()
+        grid_frame["_color"] = row_colors
+        grid_frame["_vol_editable"] = first_in_section
+
+        gb = GridOptionsBuilder.from_dataframe(grid_frame)
+        gb.configure_default_column(resizable=True, editable=False, sortable=False, filter=False)
+        gb.configure_column("_color", hide=True)
+        gb.configure_column("_vol_editable", hide=True)
+        gb.configure_column(
+            VOL_LABEL,
+            editable=JsCode("function(params) { return params.data._vol_editable === true; }"),
+            headerTooltip="Entered once per color-coded section, on its first row -- every other "
+            "row in that section shares it. K/MM shorthand accepted (160k, 2.7mm, 165,000).",
         )
+        gb.configure_column(
+            QTY_LABEL, editable=True,
+            headerTooltip="A value ending in % for a percentage of this row's Volume (e.g. 45%), "
+            "or a plain number/K/MM for a flat amount (e.g. 160k).",
+        )
+        gb.configure_column(OWNER_LABEL, editable=True)
+        gb.configure_grid_options(getRowStyle=JsCode("""
+            function(params) {
+                if (params.data._color) { return {'backgroundColor': params.data._color}; }
+                return {};
+            }
+        """))
+        grid_options = gb.build()
+
+        response = AgGrid(
+            grid_frame, gridOptions=grid_options, update_mode=GridUpdateMode.VALUE_CHANGED,
+            data_return_mode=DataReturnMode.AS_INPUT, allow_unsafe_jscode=True,
+            fit_columns_on_grid_load=False, height=74 + 32 * len(grid_frame),
+            key=f"psp_editor_{c['id']}",
+        )
+        edited = response["data"].drop(columns=["_color", "_vol_editable"], errors="ignore")
 
         section_volume = {section_ids[i]: ui.num(edited.loc[i, VOL_LABEL])
                            for i in type_rows.index if first_in_section[i]}
@@ -294,9 +316,6 @@ def render(session):
         title = f"PADM Pre Signature Page -- {c['name']}"
         subtitle = f"{type_label}, as currently shown (includes any unsaved edits)."
         base = f"padm_pre_signature_page_{c['reporting_month']}_{c['type']}"
-        row_colors = [ui.segment_color(s, d) for s, d in zip(
-            type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index)),
-            type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index)))]
         try:
             st.download_button(
                 "Export to Excel", exports.pre_signature_to_excel(
