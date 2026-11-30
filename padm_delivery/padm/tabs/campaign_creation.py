@@ -20,11 +20,12 @@ def _picker():
 
 
 def _discover_section(session):
-    st.subheader("Search for a campaign")
-    st.caption("Mandatory ACM filters: program code not starting with W, reservation code ≤ 6 characters, "
-               "channel = Mail, offer status = Active or Working (not Removed). Month/year come from "
-               "CAMPAIGN_GROUP_MAIL_DATE. "
-               "Main and Remail for the chosen month are searched and created together.")
+    st.subheader("Search & Create a Campaign")
+    st.caption("Pick a month, Search to see what ACM has for it, then Create below to add it as a "
+               "campaign here. Mandatory ACM filters: program code not starting with W, reservation "
+               "code ≤ 6 characters, channel = Mail, offer status = Active or Working (not Removed). "
+               "Month/year come from CAMPAIGN_GROUP_MAIL_DATE. Main and Remail for the chosen month "
+               "are searched and created together.")
     reporting_month = _picker()
 
     if st.button("Search", icon=":material/search:", key="cc_discover"):
@@ -124,8 +125,12 @@ def _campaign_list(session):
 
     shown = filtered.drop(columns=["CAMPAIGN_ID", "SOURCE_MIN_MAIL_DATE", "SOURCE_MAX_MAIL_DATE"]) \
         .rename(columns={"CURRENT_WORKING_VERSION_NUMBER": "VERSION"})
+    if "SOURCE_CHANGE_PENDING_FLAG" in shown.columns:
+        shown["SOURCE_CHANGE_PENDING_FLAG"] = shown["SOURCE_CHANGE_PENDING_FLAG"].map(
+            lambda v: "ACM changed" if v else "")
+    table_height = min(74 + 36 * len(shown), 600)
     event = st.dataframe(ui.style_status_column(shown), hide_index=True, on_select="rerun",
-                          selection_mode="single-row", key="cc_campaigns")
+                          selection_mode="single-row", key="cc_campaigns", height=table_height)
     selected = event.selection.rows if event and event.selection else []
     if selected:
         campaign_id = filtered.iloc[selected[0]]["CAMPAIGN_ID"]

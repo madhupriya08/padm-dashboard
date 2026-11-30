@@ -98,7 +98,7 @@ div[data-testid="stMetric"] { background: #fff; border: 1px solid var(--padm-bor
 div[data-testid="stExpander"] { border: 1px solid var(--padm-border) !important; border-radius: 12px !important;
     box-shadow: 0 2px 8px rgba(10,30,60,0.04); overflow: hidden; }
 
-div[data-testid="stDataFrame"], div[data-testid="stDataEditor"] { border-radius: 12px; overflow: hidden;
+div[data-testid="stDataFrame"], div[data-testid="stDataEditor"] { border-radius: 12px; overflow: auto;
     box-shadow: 0 2px 10px rgba(10,30,60,0.06); border: 1px solid var(--padm-border); }
 
 div[data-testid="stAlert"] { border-radius: 10px; }
