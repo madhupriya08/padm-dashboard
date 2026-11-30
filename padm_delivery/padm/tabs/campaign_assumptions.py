@@ -113,7 +113,7 @@ def render(session):
     ui.show_flash(SCOPE)
     definitions = repository.assumption_definitions(session)
     if definitions.empty:
-        st.error("DM_PADM_ASSUMPTION_DEFINITION is empty -- run sql/padm_spec_alignment_01_schema.sql.")
+        st.error("DM_PADM_ASSUMPTION_DEFINITION is empty -- run sql/reference_and_lookup_tables.sql.")
         return
     with st.expander("Assumption definitions (validation rules)"):
         st.dataframe(definitions[["ASSUMPTION_LABEL", "ASSUMPTION_LEVEL", "DATA_TYPE", "DISPLAY_UNIT", "DECIMALS",

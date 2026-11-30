@@ -169,12 +169,6 @@ def suggested_offers(session, campaign_id, segment_id):
     return frame["CAMPAIGN_OFFER_ID"].tolist()
 
 
-def _working_version(session, campaign_id):
-    return int(session.sql(
-        f"SELECT CURRENT_WORKING_VERSION_NUMBER FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
-        params=[campaign_id]).collect()[0][0])
-
-
 def _insert_allocations(session, campaign_id, segment_id, offer_ids, reason, method, label=None):
     """Guards only against a duplicate (offer, segment) row -- an offer may have other current
     allocations to different segments."""

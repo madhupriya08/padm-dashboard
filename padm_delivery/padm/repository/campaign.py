@@ -664,14 +664,6 @@ def reprocess_campaign(session, campaign_id, reason):
     )
 
 
-def create_and_activate_campaign(session, reporting_month, campaign_type, reason):
-    """discover_campaign() + activate_campaign() in one call."""
-    campaign_id = discover_campaign(session, reporting_month, campaign_type)
-    if campaign_id is None:
-        raise ProcedureError("No eligible ACM offers exist for this month and campaign type.")
-    return activate_campaign(session, campaign_id, reason)
-
-
 def transition_status(session, campaign_id, to_status, reason, comment=None):
     """Allowed transitions: DRAFT/IN_PROGRESS -> IN_PROGRESS, PENDING_APPROVAL ->
     APPROVED/REJECTED. REJECTED bounces straight back to DRAFT -- it's never a resting
