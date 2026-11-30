@@ -4,15 +4,21 @@ A Streamlit-in-Snowflake app that replaces the manual Excel-based Signature Page
 for monthly direct-mail credit-card acquisition campaigns. Full background and page-by-page
 behavior: the Functional Specification doc — https://claude.ai/artifact/EYMdLmed3ceKpaKrQUxuc4
 
+For table DDLs, what every view computes, the end-to-end data flow, and entity-relationship
+diagrams, see `docs/PADM_ARCHITECTURE_REFERENCE.md`. For the sign-off proposal's own
+field-by-field requirements (with page citations), see `docs/SOURCE_OF_TRUTH_REQUIREMENTS.md`.
+
 ## What's in this folder
 
 ```
 streamlit_app.py       entry point
 padm/                  app code
-  db.py, exports.py, formulas.py, repository.py, ui.py, validation.py
+  db.py, exports.py, formulas.py, ui.py, validation.py
+  repository/            all SQL reads/writes, one file per domain (see __init__.py's docstring)
   tabs/                 one file per tab (8 tabs)
 sql/                    deployment scripts, run in numeric order (see sql/README.md)
-docs/                   data dictionary, lineage notes, reference material
+scripts/                check_acm_updates.py -- Task-free alternative to sql/acm_update_check.sql
+docs/                   architecture reference, data dictionary, lineage notes
 ```
 
 ## Deploying from scratch

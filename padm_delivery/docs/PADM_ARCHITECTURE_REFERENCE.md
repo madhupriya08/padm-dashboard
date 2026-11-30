@@ -691,3 +691,12 @@ Not bugs — known, accepted gaps while Population Description / Segment Viewer 
   currently-deferred pages beyond what already exists.
 - The bulk, multi-sheet CDE upload (one sheet per segment, auto-pivoted) is a placeholder only —
   real per-segment upload still goes through Segment Viewer one file at a time.
+
+Carried over from an earlier gap-report pass, never confirmed live since Segment Viewer is
+deferred — worth checking whenever it's picked up back up, not treated as confirmed bugs:
+- `segment_viewer.py` was found calling `_selection_section(session, campaign, segment_id,
+  version, pending)` (5 args) against a `def` that only takes 3 — possibly a `TypeError` waiting
+  to happen, possibly already stale by the time Segment Viewer is worked on again.
+- Create Segment's `RISK_SCORE_TYPE` dropdown was found sourcing the same values as the
+  `CRS_MODEL` dropdown — possibly an intentional shared list, possibly a copy-paste slip. Worth a
+  second look when Create Segment is next touched.

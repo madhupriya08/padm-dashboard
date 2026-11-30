@@ -277,8 +277,9 @@ def _insert_source_snapshot(session, binds):
 def activate_campaign(session, campaign_id, reason):
     """Snapshots ACM offers into DM_PADM_CAMPAIGN_OFFER for this campaign (NEW -> DRAFT), or
     refreshes an already-activated campaign when new ACM data exists. Direct SQL/Python --
-    previously SP_PADM_ACTIVATE_CAMPAIGN (still in sql/procedures.sql for reference, no longer
-    called); same validations, same tables written, same one-transaction atomicity."""
+    previously SP_PADM_ACTIVATE_CAMPAIGN (no longer called -- see docs/PADM_ARCHITECTURE_REFERENCE.md
+    section 5 for what it did; sql/drop_unused_procedures.sql drops it from the database); same
+    validations, same tables written, same one-transaction atomicity."""
     if not reason or not reason.strip():
         return campaign_id, "Change Reason is required."
 
@@ -672,8 +673,7 @@ def create_and_activate_campaign(session, reporting_month, campaign_type, reason
 
 
 def transition_status(session, campaign_id, to_status, reason, comment=None):
-    """Direct SQL -- previously SP_PADM_TRANSITION_CAMPAIGN_STATUS (still in sql/procedures.sql for
-    reference, no longer called). Same validations, same tables written, same allowed transitions:
+    """Direct SQL -- previously SP_PADM_TRANSITION_CAMPAIGN_STATUS (no longer called -- see docs/PADM_ARCHITECTURE_REFERENCE.md section 5 for what it did; sql/drop_unused_procedures.sql drops it from the database). Same validations, same tables written, same allowed transitions:
     DRAFT/IN_PROGRESS -> IN_PROGRESS, PENDING_APPROVAL -> APPROVED/REJECTED (REJECTED immediately
     bounces to DRAFT, same as before -- REJECTED is never a resting STATUS value)."""
     to_status = (to_status or "").strip().upper()

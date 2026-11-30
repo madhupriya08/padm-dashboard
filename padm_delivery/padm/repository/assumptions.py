@@ -94,8 +94,7 @@ def segment_assumption_history(session, campaign_id, segment_id):
 def save_campaign_assumption(session, campaign_id, values, expected_version, reason):
     """values: stored-unit dict keyed CPP / UNIT_COST / NBR / UNWIND_RATE (only UNIT_COST is ever
     set from the UI now -- the other three are kept here only so old history stays readable).
-    Direct SQL -- previously SP_PADM_SAVE_CAMPAIGN_ASSUMPTION (still in sql/procedures.sql for
-    reference, no longer called). Same validations, same versioning, same tables written."""
+    Direct SQL -- previously SP_PADM_SAVE_CAMPAIGN_ASSUMPTION (no longer called -- see docs/PADM_ARCHITECTURE_REFERENCE.md section 5 for what it did; sql/drop_unused_procedures.sql drops it from the database). Same validations, same versioning, same tables written."""
     if not reason or not reason.strip():
         raise ProcedureError("Change Reason is required.")
     reason = reason.strip()
@@ -161,8 +160,9 @@ def save_campaign_assumption(session, campaign_id, values, expected_version, rea
 
 def save_segment_assumption(session, campaign_id, segment_id, values, expected_version, reason):
     """values: stored-unit dict keyed by assumption code; missing/None = inherit. Direct SQL --
-    previously SP_PADM_SAVE_SEGMENT_ASSUMPTION (still in sql/procedures.sql for reference, no
-    longer called). Same validations, same versioning, same tables written. Unlike
+    previously SP_PADM_SAVE_SEGMENT_ASSUMPTION (no longer called -- see
+    docs/PADM_ARCHITECTURE_REFERENCE.md section 5 for what it did; sql/drop_unused_procedures.sql
+    drops it from the database). Same validations, same versioning, same tables written. Unlike
     save_segment_cpp_override() (Signature Page's CPP-only editor), this one is a full
     replace -- every field is taken from `values` as given, nothing carried forward -- for
     Segment Viewer's own assumption form, which always submits all seven fields together."""

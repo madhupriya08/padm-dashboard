@@ -149,8 +149,7 @@ def save_selections(session, campaign_id, segment_id, changes, actions, reason):
 
 
 def _save_selection_set(session, campaign_id, segment_id, reason):
-    """Direct SQL -- previously SP_PADM_SAVE_SELECTION_SET (still in sql/procedures.sql for
-    reference, no longer called). Snapshots DM_PADM_SELECTION_WORKING's dirty cells into a new
+    """Direct SQL -- previously SP_PADM_SAVE_SELECTION_SET (no longer called -- see docs/PADM_ARCHITECTURE_REFERENCE.md section 5 for what it did; sql/drop_unused_procedures.sql drops it from the database). Snapshots DM_PADM_SELECTION_WORKING's dirty cells into a new
     immutable DM_PADM_SELECTION_SET/SELECTION_SET_CELL version, backfills the SELECTION_EVENT rows
     save_selections() just logged (SELECTION_SET_ID was left NULL at insert time) with the new set
     id, and clears IS_DIRTY. Runs as its own transaction, same as the original two-call structure
@@ -293,8 +292,7 @@ def load_cde_version(session, campaign_id, segment_id, raw_bytes, file_name, sco
 
 
 def _activate_cde_version(session, cde_load_batch_id, reason):
-    """Direct SQL -- previously SP_PADM_ACTIVATE_CDE_VERSION (still in sql/procedures.sql for
-    reference, no longer called). Marks one CDE batch IS_CURRENT (ACTIVE_FLAG) for its campaign +
+    """Direct SQL -- previously SP_PADM_ACTIVATE_CDE_VERSION (no longer called -- see docs/PADM_ARCHITECTURE_REFERENCE.md section 5 for what it did; sql/drop_unused_procedures.sql drops it from the database). Marks one CDE batch IS_CURRENT (ACTIVE_FLAG) for its campaign +
     segment, retiring whichever batch was active before. Runs as its own transaction, same as the
     original two-call structure (load_cde_version()'s own insert transaction commits first)."""
     rows = session.sql(

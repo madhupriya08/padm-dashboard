@@ -48,8 +48,9 @@ def latest_calculation_run(session, campaign_id):
 
 
 def run_calculation(session, campaign_id):
-    """Direct SQL -- previously SP_PADM_RUN_CALCULATION (still in sql/procedures.sql for reference,
-    no longer called). Snapshots VW_PADM_SEGMENT_CALCULATION_CURRENT into a new
+    """Direct SQL -- previously SP_PADM_RUN_CALCULATION (no longer called -- see
+    docs/PADM_ARCHITECTURE_REFERENCE.md section 5 for what it did; sql/drop_unused_procedures.sql
+    drops it from the database). Snapshots VW_PADM_SEGMENT_CALCULATION_CURRENT into a new
     DM_PADM_CALCULATION_RUN/CALCULATION_CELL set. Returns (run_id, cell_count)."""
     rows = session.sql(
         f"SELECT STATUS, CURRENT_WORKING_VERSION_NUMBER FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
@@ -128,8 +129,7 @@ def run_calculation(session, campaign_id):
 
 
 def generate_signature_page_2(session, campaign_id, calculation_run_id):
-    """Direct SQL -- previously SP_PADM_GENERATE_SIGNATURE_PAGE_2 (still in sql/procedures.sql for
-    reference, no longer called). Wraps VW_PADM_SIGNATURE_PAGE_ALL's INSERT with version numbering
+    """Direct SQL -- previously SP_PADM_GENERATE_SIGNATURE_PAGE_2 (no longer called -- see docs/PADM_ARCHITECTURE_REFERENCE.md section 5 for what it did; sql/drop_unused_procedures.sql drops it from the database). Wraps VW_PADM_SIGNATURE_PAGE_ALL's INSERT with version numbering
     and a completed-run guard; moves the campaign to PENDING_APPROVAL."""
     rows = session.sql(f"SELECT STATUS FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
                         params=[campaign_id]).collect()
