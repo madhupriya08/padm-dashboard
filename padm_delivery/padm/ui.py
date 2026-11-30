@@ -159,9 +159,12 @@ def _show_error(exc):
 
 
 def run_action(scope, action, success_message=None, on_success=None):
-    """Runs a write; on success flashes the message and reruns. Errors are shown inline, inputs kept."""
+    """Runs a write; on success flashes the message and reruns. Errors are shown inline, inputs kept.
+    The spinner gives visible feedback for the length of a multi-statement write (e.g. Activate's
+    snapshot transaction) so there's no silent gap that invites a refresh or a second click."""
     try:
-        result = action()
+        with st.spinner("Saving..."):
+            result = action()
     except ProcedureError as exc:
         _show_error(exc)
         return
