@@ -200,9 +200,11 @@ def generate_signature_page_2(session, campaign_id, calculation_run_id):
                 session,
                 f"""
                 INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
-                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT,
+                     EVENT_BY, EVENT_TS)
                 SELECT UUID_STRING(), %(campaign_id)s, %(from_status)s, 'PENDING_APPROVAL',
-                       'Signature Page 2 v' || %(next_version)s || ' generated', NULL
+                       'Signature Page 2 v' || %(next_version)s || ' generated', NULL,
+                       CURRENT_USER(), CURRENT_TIMESTAMP()
                 """,
                 {**binds, "from_status": status},
             )

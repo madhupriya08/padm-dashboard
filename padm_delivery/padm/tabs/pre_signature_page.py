@@ -322,10 +322,13 @@ def render(session):
         type_frame = type_frame.copy()
         type_frame.loc[[i for i in type_rows.index if not first_in_section[i]], VOL_LABEL] = ""
 
+        expanded = st.toggle("Expand table", key=f"psp_expanded_{c['id']}",
+                              help="Standard view uses a fixed height with internal scrolling; "
+                                   "expanded raises that height for a long offer list.")
         edited = _colored_editable_table(
             type_frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
-            tooltips=tooltips, height=min(74 + 32 * len(type_frame), 420), key=f"psp_editor_{c['id']}",
-            white_cols=(QTY_LABEL, OWNER_LABEL),
+            tooltips=tooltips, height=min(74 + 32 * len(type_frame), 900 if expanded else 420),
+            key=f"psp_editor_{c['id']}", white_cols=(QTY_LABEL, OWNER_LABEL),
         )
 
         section_volume = {section_ids[i]: ui.num(edited.loc[i, VOL_LABEL])

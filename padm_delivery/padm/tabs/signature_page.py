@@ -25,7 +25,24 @@ def render(session):
             rows = repository.signature_live(session, prior.iloc[0]["CAMPAIGN_ID"])
 
     if not rows.empty:
-        ui.render_signature_page(rows, key=f"sp_table_{campaign['id']}", mask_calculated=True)
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Offers", len(rows))
+        total_quantity = rows["QUANTITY"].sum() if "QUANTITY" in rows.columns else None
+        m2.metric("Total Quantity", f"{total_quantity:,.0f}" if total_quantity else "pending")
+        # mask_calculated=True below always renders every "calculated" column as "pending" on this
+        # live view (by design -- they only fill in once Signature Page 2 actually runs), so the
+        # count is simply how many such columns exist, not a per-row data check.
+        pending_count = sum(1 for *_rest, calculated in ui.SIGNATURE_COLUMNS if calculated)
+        m3.metric("Pending Required Inputs", pending_count)
+        m4.metric("Source Status", "ACM changed" if campaign["source_change_pending"] else "Up to date")
+        st.caption("Totals and pending-input counts reflect what's actually available right now -- "
+                   "a calculated column shown as \"pending\" above is not included in any total.")
+
+        expanded = st.toggle("Expand table", key=f"sp_expanded_{campaign['id']}",
+                              help="Standard view uses a fixed height with internal scrolling; "
+                                   "expanded raises that height for a long offer list.")
+        ui.render_signature_page(rows, key=f"sp_table_{campaign['id']}", mask_calculated=True,
+                                  expanded=expanded)
         with st.expander("Hidden fields (stored, not part of the sign-off sheet)"):
             hidden = ["OFFER_RESERVATION_CODE", "CAMPAIGN_YEAR", "CAMPAIGN_MONTH", "CAMPAIGN_MONTH_SEQUENCE",
                       "CAMPAIGN_TYPE", "MAIL_DATE", "ACM_SEGMENT", "POPULATION_DESCRIPTION", "TEST_PAIRINGS",

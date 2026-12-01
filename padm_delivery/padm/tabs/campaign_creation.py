@@ -8,6 +8,21 @@ SCOPE = "campaign_creation"
 TYPE_LABELS = {"MAIN": "Main", "REMAIL": "Remail"}
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
           "October", "November", "December"]
+# DEMO ONLY -- lets Reprocess be demonstrated live even when the real ACM source has no newer
+# data to show. Flip to False before any non-demo use; it does nothing to ACM's own tables either
+# way, only to PADM's own campaign/source-version state, but it is still not something a real
+# reviewer should be able to trigger outside a demo.
+ENABLE_DEMO_CONTROLS = True
+
+
+def _acm_check_section(session):
+    with st.expander("Check for ACM Source Updates", expanded=False):
+        st.caption("Compares every activated campaign's latest ACM data against what was stored "
+                   "at activation or last check, and flags any campaign where the source has "
+                   "changed since. This is the same check that otherwise runs on its own daily "
+                   "schedule -- running it here just lets you see the result immediately.")
+        if st.button("Check for ACM Source Updates", icon=":material/cloud_sync:", key="cc_acm_check"):
+            ui.run_action(SCOPE, lambda: repository.check_acm_updates(session))
 
 
 def _picker():
@@ -110,29 +125,66 @@ def _campaign_list(session):
 
     years = sorted({d.year for d in campaigns["REPORTING_MONTH"]}, reverse=True)
     statuses = sorted(campaigns["STATUS"].unique())
-    c1, c2 = st.columns(2)
-    year_filter = c1.selectbox("Filter by year", ["All"] + years, key="cc_list_year")
-    status_filter = c2.selectbox("Filter by status", ["All"] + statuses, key="cc_list_status")
-    filtered = campaigns
+    source_labels = ["Up to date", "Reprocess required", "Not checked"]
+
+    if st.session_state.get("cc_reset_filters_pending"):
+        for key in ("cc_list_year", "cc_list_month", "cc_list_type", "cc_list_status",
+                    "cc_list_source", "cc_list_name"):
+            st.session_state.pop(key, None)
+        st.session_state["cc_reset_filters_pending"] = False
+
+    f1, f2, f3 = st.columns(3)
+    year_filter = f1.selectbox("Filter by year", ["All"] + years, key="cc_list_year")
+    month_filter = f2.selectbox("Filter by month", ["All"] + MONTHS, key="cc_list_month")
+    type_filter = f3.selectbox("Filter by campaign type", ["All", "Main", "Remail"], key="cc_list_type")
+    f4, f5, f6 = st.columns(3)
+    status_filter = f4.selectbox("Filter by status", ["All"] + list(statuses), key="cc_list_status")
+    source_filter = f5.selectbox("Filter by source-change status", ["All"] + source_labels, key="cc_list_source")
+    name_filter = f6.text_input("Search campaign name", key="cc_list_name")
+    if st.button("Reset filters", icon=":material/filter_alt_off:", key="cc_reset_filters"):
+        st.session_state["cc_reset_filters_pending"] = True
+        st.rerun()
+
+    # Filters only narrow what's shown here -- none of them touch REPORTING_MONTH, CAMPAIGN_TYPE,
+    # STATUS, or SOURCE_CHANGE_PENDING_FLAG in the database.
+    filtered = campaigns.copy()
+    filtered["_SOURCE_LABEL"] = [ui.source_change_label(s, p) for s, p in
+                                  zip(filtered["STATUS"], filtered["SOURCE_CHANGE_PENDING_FLAG"])]
     if year_filter != "All":
         filtered = filtered[filtered["REPORTING_MONTH"].apply(lambda d: d.year) == year_filter]
+    if month_filter != "All":
+        filtered = filtered[filtered["REPORTING_MONTH"].apply(lambda d: MONTHS[d.month - 1]) == month_filter]
+    if type_filter != "All":
+        filtered = filtered[filtered["CAMPAIGN_TYPE"] == type_filter.upper()]
     if status_filter != "All":
         filtered = filtered[filtered["STATUS"] == status_filter]
+    if source_filter != "All":
+        label_by_choice = {"Up to date": "ACM source up to date",
+                            "Reprocess required": "New ACM data available. Reprocess required.",
+                            "Not checked": "Source status not checked"}
+        filtered = filtered[filtered["_SOURCE_LABEL"] == label_by_choice[source_filter]]
+    if name_filter.strip():
+        filtered = filtered[filtered["CAMPAIGN_DISPLAY_NAME"].str.contains(name_filter.strip(), case=False, na=False)]
     if filtered.empty:
         st.caption("No campaigns match this filter.")
         return
     filtered = filtered.reset_index(drop=True)
 
-    shown = filtered.drop(columns=["CAMPAIGN_ID", "SOURCE_MIN_MAIL_DATE", "SOURCE_MAX_MAIL_DATE"]) \
-        .rename(columns={"CURRENT_WORKING_VERSION_NUMBER": "VERSION"})
-    if "SOURCE_CHANGE_PENDING_FLAG" in shown.columns:
-        shown["SOURCE_CHANGE_PENDING_FLAG"] = shown["SOURCE_CHANGE_PENDING_FLAG"].map(
-            lambda v: "ACM changed" if v else "")
-    # Capped height -- st.dataframe scrolls internally once content exceeds this, so a long
-    # "All"/"All" list stays reachable without the table dominating the whole page.
-    table_height = min(74 + 36 * len(shown), 320)
-    event = st.dataframe(ui.style_status_column(shown), hide_index=True, on_select="rerun",
-                          selection_mode="single-row", key="cc_campaigns", height=table_height)
+    shown = filtered.drop(columns=["CAMPAIGN_ID", "SOURCE_MIN_MAIL_DATE", "SOURCE_MAX_MAIL_DATE",
+                                    "SOURCE_CHANGE_PENDING_FLAG"]) \
+        .rename(columns={"CURRENT_WORKING_VERSION_NUMBER": "VERSION", "_SOURCE_LABEL": "Source Status"})
+
+    expanded = st.toggle("Expand table", key="cc_campaigns_expanded",
+                          help="Standard view uses a fixed height with internal scrolling; "
+                               "expanded raises that height for a very large filtered list.")
+    # Either way the table scrolls internally once content exceeds its height -- expanding never
+    # lets the table grow without bound, which is what let hundreds of legacy rows blow out the
+    # page before. A plain height cap (not pagination) is enough here since even "expanded" stays
+    # a fixed, safe maximum.
+    table_height = min(74 + 36 * len(shown), 900 if expanded else 320)
+    event = st.dataframe(ui.style_status_column(shown, source_col="Source Status"), hide_index=True,
+                          on_select="rerun", selection_mode="single-row", key="cc_campaigns",
+                          height=table_height)
     selected = event.selection.rows if event and event.selection else []
     if selected:
         campaign_id = filtered.iloc[selected[0]]["CAMPAIGN_ID"]
@@ -169,8 +221,9 @@ def _campaign_list(session):
 
 def _status_section(session, campaign):
     st.subheader("Status workflow")
-    st.caption("NEW → DRAFT → IN_PROGRESS (v1, v2, …) → PENDING_APPROVAL (Signature Page 2) → APPROVED, "
-               "or REJECTED → back to DRAFT. Approve / Reject are on the Signature Page 2 tab.")
+    with st.expander("Status guide", expanded=False):
+        for name, explanation in ui.STATUS_GUIDE:
+            st.markdown(f"{ui.status_badge(name)} {explanation}", unsafe_allow_html=True)
     status = campaign["status"]
     if campaign["source_change_pending"]:
         with st.container(border=True):
@@ -186,6 +239,18 @@ def _status_section(session, campaign):
                         ui.run_action(SCOPE, lambda: repository.reprocess_campaign(
                             session, campaign["id"], reason.strip()),
                             lambda result: result[1])
+    elif ENABLE_DEMO_CONTROLS and status != "NEW":
+        with st.expander("Demo tools", expanded=False):
+            st.caption("DEMO ONLY -- marks this campaign as source-change-pending without "
+                       "touching any real ACM data, so Reprocess can be demonstrated even when "
+                       "the real ACM source has no newer data today. Disabled outside demos.")
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                reason = ui.reason_input("cc_demo_source_change_reason")
+                if st.button("Mark as source change pending (demo only)", icon=":material/science:",
+                              key="cc_demo_source_change"):
+                    if ui.require_reason(reason):
+                        ui.run_action(SCOPE, lambda: repository.mark_source_change_pending_demo(
+                            session, campaign["id"], reason.strip()))
     if status == "NEW":
         with st.container(horizontal=True, vertical_alignment="bottom"):
             reason = ui.reason_input("cc_activate_reason")
@@ -206,7 +271,17 @@ def _status_section(session, campaign):
 
     with st.expander("Workflow history (who worked on the campaign, and when)"):
         history = repository.workflow_history(session, campaign["id"])
-        st.dataframe(history, hide_index=True) if not history.empty else st.caption("No workflow events yet.")
+        if not history.empty:
+            # Rows from before EVENT_BY/EVENT_TS were populated on every write genuinely have no
+            # recorded value -- show that plainly instead of leaving a blank cell or guessing.
+            history = history.fillna({"EVENT_BY": "Not captured", "EVENT_TS": "Not captured"})
+            history = history.rename(columns={
+                "EVENT_TS": "When", "EVENT_BY": "Who", "FROM_STATUS": "From", "TO_STATUS": "To",
+                "EVENT_REASON": "Reason", "EVENT_COMMENT": "Comment",
+            })
+            st.dataframe(history, hide_index=True)
+        else:
+            st.caption("No workflow events yet.")
     with st.expander("Change audit (all data changes)"):
         changes = repository.change_history(session, campaign["id"])
         st.dataframe(changes, hide_index=True) if not changes.empty else st.caption("No changes recorded yet.")
@@ -215,6 +290,7 @@ def _status_section(session, campaign):
 def render(session):
     st.header("Campaign")
     ui.show_flash(SCOPE)
+    _acm_check_section(session)
     _discover_section(session)
     st.divider()
     _campaign_list(session)

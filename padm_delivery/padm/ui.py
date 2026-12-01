@@ -21,6 +21,45 @@ STATUS_ACCENT = {
     "NEW": "#64748b", "DRAFT": "#2563eb", "IN_PROGRESS": "#1d4ed8",
     "PENDING_APPROVAL": "#ea580c", "APPROVED": "#16a34a", "REJECTED": "#dc2626",
 }
+STATUS_GUIDE = [
+    ("NEW", "Campaign placeholder exists but has not been activated with ACM data."),
+    ("DRAFT", "Activated and editable working version."),
+    ("IN_PROGRESS", "Work has started and changes are underway."),
+    ("PENDING_APPROVAL", "Submitted for review and sign-off."),
+    ("APPROVED", "Final read-only version, except that Reprocess may return the campaign to "
+                 "Draft when the ACM source changes."),
+    ("REJECTED", "Workflow event only, not a resting campaign status. Rejection returns the "
+                 "campaign to Draft."),
+]
+SOURCE_CHANGE_ROW_COLOR = {
+    "ACM source up to date": "#dcfce7",
+    "New ACM data available. Reprocess required.": "#fed7aa",
+    "Source status not checked": "#e2e5ea",
+}
+SOURCE_CHANGE_ACCENT = {
+    "ACM source up to date": "#16a34a",
+    "New ACM data available. Reprocess required.": "#ea580c",
+    "Source status not checked": "#64748b",
+}
+
+
+def source_change_label(status, pending_flag):
+    """Business-friendly text for SOURCE_CHANGE_PENDING_FLAG -- a separate concept from campaign
+    STATUS, deliberately never merged into it. A campaign that's never been activated has no
+    source check to speak of yet, distinct from one that's been checked and found current."""
+    if status == "NEW":
+        return "Source status not checked"
+    return "New ACM data available. Reprocess required." if pending_flag else "ACM source up to date"
+
+
+def source_change_badge(status, pending_flag):
+    label = source_change_label(status, pending_flag)
+    bg = SOURCE_CHANGE_ROW_COLOR[label]
+    accent = SOURCE_CHANGE_ACCENT[label]
+    return (f'<span style="display:inline-flex; align-items:center; gap:0.4rem; '
+            f'background:{bg}; color:{accent}; padding:0.3rem 0.8rem; border-radius:999px; '
+            f'font-weight:700; font-size:0.78rem; white-space:nowrap; border:1px solid {accent}30;">'
+            f'{label}</span>')
 
 
 def status_badge(status):
@@ -47,10 +86,18 @@ def type_section_header(campaign_type, title):
             f'{label}</span> <b style="margin-left:0.6rem; color:#1a2b3c;">{title}</b></div>')
 
 
-def style_status_column(frame, status_col="STATUS"):
+def style_status_column(frame, status_col="STATUS", source_col=None):
     def row_style(row):
-        color = STATUS_ROW_COLOR.get(row[status_col], "")
-        return [f"background-color: {color}" if col == status_col and color else "" for col in frame.columns]
+        styles = []
+        for col in frame.columns:
+            if col == status_col:
+                color = STATUS_ROW_COLOR.get(row[status_col], "")
+            elif source_col and col == source_col:
+                color = SOURCE_CHANGE_ROW_COLOR.get(row[source_col], "")
+            else:
+                color = ""
+            styles.append(f"background-color: {color}" if color else "")
+        return styles
     return frame.style.apply(row_style, axis=1)
 
 
@@ -100,6 +147,8 @@ def header_bar(campaign):
                  <div class="padm-header-value">{status_badge(campaign['status'])}</div></div>
             <div><div class="padm-header-label">Version</div>
                  <div class="padm-header-value">{campaign['working_version']}</div></div>
+            <div><div class="padm-header-label">Source Status</div>
+                 <div class="padm-header-value">{source_change_badge(campaign['status'], campaign['source_change_pending'])}</div></div>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -526,7 +575,7 @@ def is_total_label(text):
     return str(text).startswith(("Sub-total", "GRAND TOTAL", ">"))
 
 
-def render_signature_page(rows, key, mask_calculated=False, group_by_population=False):
+def render_signature_page(rows, key, mask_calculated=False, group_by_population=False, expanded=False):
     config = {"Segment Description": st.column_config.TextColumn("Segment Description", pinned=True)}
     frame = signature_frame(rows, mask_calculated, group_by_population)
 
@@ -535,5 +584,9 @@ def render_signature_page(rows, key, mask_calculated=False, group_by_population=
         weight = "font-weight: bold" if text.startswith(("Sub-total", "GRAND TOTAL", ">")) else ""
         return [weight] * len(row)
 
+    # A practical default height with internal scrolling (st.dataframe already supports resizable,
+    # sortable, filterable columns natively -- no JS of any kind involved), raised by the caller's
+    # Expand/Collapse toggle for a long campaign without ever rendering an unbounded number of rows.
+    height = min(74 + 36 * len(frame), 900 if expanded else 420)
     st.dataframe(frame.style.apply(bold, axis=1), hide_index=True, column_config=config, key=key,
-                 use_container_width=True)
+                 use_container_width=True, height=height)

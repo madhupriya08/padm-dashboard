@@ -351,8 +351,10 @@ def activate_campaign(session, campaign_id, reason):
                     session,
                     f"""
                     INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
-                        (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON)
-                    SELECT UUID_STRING(), %(campaign_id)s, %(old_status)s, 'DRAFT', %(reason)s
+                        (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON,
+                         EVENT_BY, EVENT_TS)
+                    SELECT UUID_STRING(), %(campaign_id)s, %(old_status)s, 'DRAFT', %(reason)s,
+                           CURRENT_USER(), CURRENT_TIMESTAMP()
                     """,
                     {**binds, "old_status": status},
                 )
@@ -578,9 +580,11 @@ def reprocess_campaign(session, campaign_id, reason):
                 session,
                 f"""
                 INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
-                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT,
+                     EVENT_BY, EVENT_TS)
                 SELECT UUID_STRING(), %(campaign_id)s, %(old_status)s, 'DRAFT', %(reason)s,
-                       'ACM source data changed -- campaign reprocessed (source v' || %(next_version)s || ')'
+                       'ACM source data changed -- campaign reprocessed (source v' || %(next_version)s || ')',
+                       CURRENT_USER(), CURRENT_TIMESTAMP()
                 """,
                 {**binds, "old_status": status},
             )
@@ -625,6 +629,106 @@ def reprocess_campaign(session, campaign_id, reason):
     )
 
 
+_ACM_MANDATORY_FILTER = """
+    O.CAMPAIGN_GROUP_MAIL_DATE IS NOT NULL
+    AND UPPER(TRIM(O.CAMPAIGN_TYPE_CHANNEL_TYPE)) = 'MAIL'
+    AND UPPER(TRIM(O.CAMPAIGN_OFFER_STATUS)) IN ('ACTIVE', 'WORKING')
+    AND COALESCE(O.CAMPAIGN_OFFER_REMOVED_FLAG, FALSE) = FALSE
+    AND O.CAMPAIGN_IDENTIFICATION_CODE IS NOT NULL
+    AND UPPER(TRIM(O.CAMPAIGN_GROUP_CODE)) IN ('PADM', 'MAP', 'PAREMAIL')
+    AND UPPER(TRIM(O.PROGRAM_CODE)) NOT LIKE 'W%'
+    AND LENGTH(TRIM(O.CAMPAIGN_OFFER_RESERVATION_CODE)) <= 6
+"""
+_ACM_LATEST_SOURCE = f"""
+    SELECT DATE_TRUNC('MONTH', O.CAMPAIGN_GROUP_MAIL_DATE)::DATE AS REPORTING_MONTH,
+           CASE WHEN UPPER(TRIM(O.CAMPAIGN_GROUP_CODE)) = 'PADM' THEN 'MAIN' ELSE 'REMAIL' END AS CAMPAIGN_TYPE,
+           MAX(O.LAST_MODIFIED_DATE) AS LATEST_MODIFIED
+    FROM CSTONE_BIZ.REFERENCE.T_ACM_CAMPAIGN_OFFERS AS O
+    WHERE {_ACM_MANDATORY_FILTER}
+    GROUP BY 1, 2
+"""
+
+
+def check_acm_updates(session):
+    """The real "Check for ACM Source Updates" action -- same MANDATORY_ACM_FILTER and MERGE logic
+    as sql/acm_update_check.sql (the Snowflake Task) and scripts/check_acm_updates.py (its
+    Task-free equivalent), just run here from a button instead of a schedule. Retrieves each
+    activated campaign's latest ACM LAST_MODIFIED_DATE, compares it to what was stored at
+    activation/last check, and sets SOURCE_CHANGE_PENDING_FLAG only when the source is genuinely
+    newer. Writes one change-audit event per campaign actually flagged by this run."""
+    with transaction(session):
+        newly_flagged = df(
+            session,
+            f"""
+            SELECT T.CAMPAIGN_ID, T.CAMPAIGN_DISPLAY_NAME
+            FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 AS T
+            JOIN ({_ACM_LATEST_SOURCE}) AS S
+                ON T.REPORTING_MONTH = S.REPORTING_MONTH AND T.CAMPAIGN_TYPE = S.CAMPAIGN_TYPE
+            WHERE T.STATUS <> 'NEW'
+              AND COALESCE(T.SOURCE_CHANGE_PENDING_FLAG, FALSE) = FALSE
+              AND S.LATEST_MODIFIED > COALESCE(T.SOURCE_LAST_MODIFIED_CHECKED, '1900-01-01'::TIMESTAMP_NTZ)
+            """,
+        )
+        exec_sql(
+            session,
+            f"""
+            MERGE INTO {SCHEMA}.DM_PADM_CAMPAIGN_1 AS T
+            USING ({_ACM_LATEST_SOURCE}) AS S
+                ON T.REPORTING_MONTH = S.REPORTING_MONTH AND T.CAMPAIGN_TYPE = S.CAMPAIGN_TYPE
+            WHEN MATCHED AND T.STATUS <> 'NEW' THEN UPDATE SET
+                T.SOURCE_CHANGE_PENDING_FLAG = IFF(
+                    S.LATEST_MODIFIED > COALESCE(T.SOURCE_LAST_MODIFIED_CHECKED, '1900-01-01'::TIMESTAMP_NTZ),
+                    TRUE, T.SOURCE_CHANGE_PENDING_FLAG
+                ),
+                T.SOURCE_LAST_MODIFIED_CHECKED = S.LATEST_MODIFIED
+            """,
+        )
+        for _, row in newly_flagged.iterrows():
+            _change_event(
+                session, row["CAMPAIGN_ID"], "CAMPAIGN", row["CAMPAIGN_ID"], "ACM_SOURCE_CHECK",
+                {"SOURCE_CHANGE_PENDING_FLAG": False}, {"SOURCE_CHANGE_PENDING_FLAG": True},
+                "Automatic: newer ACM source data detected by the Check for ACM Source Updates action",
+            )
+
+    if newly_flagged.empty:
+        return "ACM source check complete -- no campaigns need reprocessing."
+    names = "; ".join(newly_flagged["CAMPAIGN_DISPLAY_NAME"])
+    return (f"ACM source check complete -- {len(newly_flagged)} campaign(s) newly flagged for "
+            f"reprocessing: {names}.")
+
+
+def mark_source_change_pending_demo(session, campaign_id, reason):
+    """Demo-only control: lets Reprocess be demonstrated live even when the real ACM source has no
+    newer data to show. Updates only PADM's own campaign/source-version state -- never touches ACM
+    source tables -- and is fully audited like any other write. The caller (UI) is responsible for
+    gating this behind ENABLE_DEMO_CONTROLS; this function itself does not check that flag, so it
+    must never be wired to anything but that gated control."""
+    if not reason or not reason.strip():
+        raise ProcedureError("Change Reason is required.")
+    with transaction(session):
+        rows = session.sql(
+            f"SELECT STATUS, SOURCE_CHANGE_PENDING_FLAG FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
+            params=[campaign_id],
+        ).collect()
+        if not rows:
+            raise ProcedureError("Campaign was not found.")
+        status, was_pending = rows[0][0], rows[0][1]
+        if status == "NEW":
+            raise ProcedureError("Campaign hasn't been activated yet -- use Activate instead.")
+        exec_sql(
+            session,
+            f"UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_1 SET SOURCE_CHANGE_PENDING_FLAG = TRUE "
+            f"WHERE CAMPAIGN_ID = %(c)s",
+            {"c": campaign_id},
+        )
+        _change_event(
+            session, campaign_id, "CAMPAIGN", campaign_id, "DEMO_SOURCE_CHANGE_MARKED",
+            {"SOURCE_CHANGE_PENDING_FLAG": bool(was_pending)}, {"SOURCE_CHANGE_PENDING_FLAG": True},
+            f"DEMO ONLY: {reason.strip()}",
+        )
+    return "Marked as source change pending (demo only) -- Reprocess is now available."
+
+
 def transition_status(session, campaign_id, to_status, reason, comment=None):
     to_status = (to_status or "").strip().upper()
     if not reason or not reason.strip():
@@ -665,9 +769,11 @@ def transition_status(session, campaign_id, to_status, reason, comment=None):
                 session,
                 f"""
                 INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
-                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT,
+                     EVENT_BY, EVENT_TS)
                 SELECT UUID_STRING(), %(campaign_id)s, %(from_status)s, 'IN_PROGRESS', %(reason)s,
-                       COALESCE(%(comment)s || ' ', '') || '(working version v' || %(next_version)s || ')'
+                       COALESCE(%(comment)s || ' ', '') || '(working version v' || %(next_version)s || ')',
+                       CURRENT_USER(), CURRENT_TIMESTAMP()
                 """,
                 {**binds, "next_version": next_version},
             )
@@ -703,8 +809,10 @@ def transition_status(session, campaign_id, to_status, reason, comment=None):
                 session,
                 f"""
                 INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
-                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
-                SELECT UUID_STRING(), %(campaign_id)s, %(from_status)s, 'APPROVED', %(reason)s, %(comment)s
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT,
+                     EVENT_BY, EVENT_TS)
+                SELECT UUID_STRING(), %(campaign_id)s, %(from_status)s, 'APPROVED', %(reason)s, %(comment)s,
+                       CURRENT_USER(), CURRENT_TIMESTAMP()
                 """,
                 binds,
             )
@@ -737,8 +845,10 @@ def transition_status(session, campaign_id, to_status, reason, comment=None):
                 session,
                 f"""
                 INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
-                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
-                SELECT UUID_STRING(), %(campaign_id)s, %(from_status)s, 'REJECTED', %(reason)s, %(comment)s
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT,
+                     EVENT_BY, EVENT_TS)
+                SELECT UUID_STRING(), %(campaign_id)s, %(from_status)s, 'REJECTED', %(reason)s, %(comment)s,
+                       CURRENT_USER(), CURRENT_TIMESTAMP()
                 """,
                 binds,
             )
@@ -746,9 +856,10 @@ def transition_status(session, campaign_id, to_status, reason, comment=None):
                 session,
                 f"""
                 INSERT INTO {SCHEMA}.DM_PADM_WORKFLOW_EVENT
-                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT)
+                    (WORKFLOW_EVENT_ID, CAMPAIGN_ID, FROM_STATUS, TO_STATUS, EVENT_REASON, EVENT_COMMENT,
+                     EVENT_BY, EVENT_TS)
                 SELECT UUID_STRING(), %(campaign_id)s, 'REJECTED', 'DRAFT', %(reason)s,
-                       'Returned to draft after rejection'
+                       'Returned to draft after rejection', CURRENT_USER(), CURRENT_TIMESTAMP()
                 """,
                 binds,
             )
