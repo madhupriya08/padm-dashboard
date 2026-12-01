@@ -76,8 +76,26 @@ def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, 
     cap, not a function of row count -- AgGrid shows its own internal scrollbars (vertical for
     rows, horizontal for columns, independent of each other) whenever content exceeds the space
     it's given, so a fixed box here is what keeps the table itself from growing to the page's full
-    height or width."""
-    custom_css = {}
+    height or width. Every column is coerced to plain text first: a raw date/timestamp value
+    (e.g. Mail Date, straight from the SQL query) serializes to the frontend as a JS object with
+    no text representation AG Grid's default renderer knows how to show, displaying the unhelpful
+    literal "[object Object]" instead of the date -- confirmed live. Converting it to a string in
+    Python before it ever reaches AgGrid sidesteps that entirely."""
+    def _cell_text(v):
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return ""
+        if hasattr(v, "strftime"):
+            return v.strftime("%Y-%m-%d")
+        return str(v)
+
+    frame = frame.apply(lambda col: col.map(_cell_text))
+
+    # Visible grid lines around every cell (header included), matching the Matrix Creation
+    # Tool's own bordered look, instead of AG Grid's default faint row dividers.
+    custom_css = {
+        ".ag-cell": {"border": "1px solid #888888 !important"},
+        ".ag-header-cell": {"border": "1px solid #888888 !important"},
+    }
     for i, color in enumerate(row_colors):
         if color:
             custom_css[f'.ag-row[row-index="{i}"]'] = {"background-color": f"{color} !important",
