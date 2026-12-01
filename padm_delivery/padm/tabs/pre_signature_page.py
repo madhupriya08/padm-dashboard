@@ -90,11 +90,11 @@ def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, 
 
     frame = frame.apply(lambda col: col.map(_cell_text))
 
-    # Visible grid lines around every cell (header included), matching the Matrix Creation
-    # Tool's own bordered look, instead of AG Grid's default faint row dividers.
+    # Kept deliberately plain -- a thin bottom rule per row, no heavy grid lines -- to match the
+    # Matrix Creation Tool's own simple look instead of boxing every cell.
     custom_css = {
-        ".ag-cell": {"border": "1px solid #888888 !important"},
-        ".ag-header-cell": {"border": "1px solid #888888 !important"},
+        ".ag-cell": {"border": "none", "border-bottom": "1px solid #e0e0e0"},
+        ".ag-header-cell": {"border": "none", "border-bottom": "1px solid #888888"},
     }
     for i, color in enumerate(row_colors):
         if color:
@@ -297,9 +297,6 @@ def render(session):
     st.subheader("Offers")
     reason = ui.reason_input(f"psp_reason_{campaign['id']}", disabled=locked)
     tooltips = {
-        VOL_LABEL: "Entered once per color-coded section, on its first row -- every other row "
-        "in that section is blank and ignored even if something is typed there. K/MM shorthand "
-        "accepted (160k, 2.7mm, 165,000).",
         QTY_LABEL: "A value ending in % for a percentage of this row's Volume (e.g. 45%), or a "
         "plain number/K/MM for a flat amount (e.g. 160k).",
     }
@@ -322,23 +319,38 @@ def render(session):
         section_ids, first_in_section = _color_sections(segments, descriptions)
         row_colors = [ui.segment_color(s, d) for s, d in zip(segments, descriptions)]
 
-        # Volume is a color-section value, not a per-offer one -- blank it on every row but the
-        # first of each section; only that first row's value is read back out below, regardless
-        # of whether something also ends up typed into one of the blank ones.
+        # Volume is a color-section value, not a per-offer one. AgGrid can only mark a whole
+        # column editable (no per-cell editable without JsCode, which this account's CSP blocks),
+        # so Volume is entered here, once per section, via plain Streamlit widgets instead of a
+        # grid column -- that's what actually prevents typing it into the wrong row, rather than
+        # just discarding anything typed into a cell that looked editable but wasn't supposed to be.
+        section_starts = [i for i in type_rows.index if first_in_section[i]]
+        st.caption("Volume (once per color-coded section):")
+        section_volume = {}
+        vol_cols = st.columns(3)
+        for n, start in enumerate(section_starts):
+            section_label = segments.iloc[start] or descriptions.iloc[start] or f"Section {section_ids[start] + 1}"
+            with vol_cols[n % 3]:
+                vol_text = st.text_input(
+                    str(section_label), value=type_frame.loc[start, VOL_LABEL],
+                    key=f"psp_volume_{c['id']}_{section_ids[start]}",
+                    help="K/MM shorthand accepted (160k, 2.7mm, 165,000).",
+                )
+            section_volume[section_ids[start]] = ui.num(ui.parse_volume(vol_text))
+
         type_frame = type_frame.copy()
+        for start in section_starts:
+            type_frame.loc[start, VOL_LABEL] = ui.format_volume(section_volume[section_ids[start]])
         type_frame.loc[[i for i in type_rows.index if not first_in_section[i]], VOL_LABEL] = ""
 
         expanded = st.toggle("Expand table", key=f"psp_expanded_{c['id']}",
                               help="Standard view uses a fixed height with internal scrolling; "
                                    "expanded raises that height for a long offer list.")
         edited = _colored_editable_table(
-            type_frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
+            type_frame, row_colors, editable_cols=(QTY_LABEL, OWNER_LABEL),
             tooltips=tooltips, height=min(74 + 32 * len(type_frame), 900 if expanded else 420),
             key=f"psp_editor_{c['id']}", white_cols=(QTY_LABEL, OWNER_LABEL),
         )
-
-        section_volume = {section_ids[i]: ui.num(edited.loc[i, VOL_LABEL])
-                           for i in type_rows.index if first_in_section[i]}
 
         final_pct = pd.Series(index=type_rows.index, dtype=object)
         final_units = pd.Series(index=type_rows.index, dtype=object)
