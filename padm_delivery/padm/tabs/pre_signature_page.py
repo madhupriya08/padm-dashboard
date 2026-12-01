@@ -102,6 +102,11 @@ def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, 
     # every caller does positional .loc[i, ...] lookups keyed off the original frame's index.
     data = response["data"]
     data.index = pd.RangeIndex(len(data))
+    # Every column here is meant to be plain text -- AgGrid's JSON round-trip has been observed
+    # to return a bare {} for an edge-case cell instead of a string, which would otherwise get
+    # saved verbatim (e.g. into Owner/Approver) or crash the Excel export downstream.
+    for col in data.columns:
+        data[col] = data[col].map(lambda v: "" if isinstance(v, (dict, list, set, tuple)) else v)
     return data
 
 

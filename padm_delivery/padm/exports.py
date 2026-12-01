@@ -65,6 +65,10 @@ def pre_signature_to_excel(frame, row_colors, merge_ranges, title, subtitle):
         color = row_colors[r - 5] if row_colors is not None else None
         fill = PatternFill("solid", fgColor=color.lstrip("#")) if color else None
         for c, value in enumerate(row, start=1):
+            # Excel cells only hold scalars -- a dict/list here (e.g. AgGrid's JSON round-trip
+            # occasionally returning {} for an edge-case cell) would otherwise crash openpyxl.
+            if isinstance(value, (dict, list, set, tuple)):
+                value = str(value) if value else ""
             cell = ws.cell(row=r, column=c, value=value)
             cell.border = Border(bottom=thin)
             if fill:
