@@ -186,7 +186,10 @@ def _campaign_list(session):
                           on_select="rerun", selection_mode="single-row", key="cc_campaigns",
                           height=table_height)
     selected = event.selection.rows if event and event.selection else []
-    if selected:
+    # The dataframe widget can carry over a selected row INDEX from before a filter change --
+    # once a filter narrows `filtered` to fewer rows than that index, it's stale and must be
+    # ignored rather than indexed, or this throws IndexError on the very next rerun.
+    if selected and selected[0] < len(filtered):
         campaign_id = filtered.iloc[selected[0]]["CAMPAIGN_ID"]
         if st.session_state.get(ui.CAMPAIGN_KEY) != campaign_id:
             st.session_state[ui.CAMPAIGN_KEY] = campaign_id
