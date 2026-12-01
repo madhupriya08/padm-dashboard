@@ -221,9 +221,13 @@ def render(session):
                    "exists for this month yet.")
     for c in campaigns:
         if c["source_change_pending"]:
-            st.warning(f"{c['name']}: ACM source data changed since this campaign was activated. "
-                       "Use Reprocess on the Campaign tab to pull in the latest data.",
-                       icon=":material/sync_problem:")
+            w1, w2 = st.columns([5, 1])
+            w1.warning(f"**New ACM data is available for {c['name']}.** Refresh before making "
+                       "additional changes here, then use Reprocess on the Campaign tab to pull "
+                       "in the latest data.", icon=":material/sync_problem:")
+            if w2.button("Refresh", key=f"psp_refresh_{c['id']}"):
+                ui.clear_read_cache()
+                st.rerun()
     st.caption("ACM offer data in the Matrix Creation Tool's column order, plus Volume / Quantity / "
                "Owner-Approver -- carried forward from the previous campaign for a matching offer "
                "(by reservation code) until saved here. K/MM shorthand accepted (160k, 2.7mm, 165,000). "

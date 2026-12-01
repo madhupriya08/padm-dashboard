@@ -116,6 +116,17 @@ def _bulk_activate(session, rows, reason):
     return results
 
 
+def _bulk_reprocess(session, rows, reason):
+    results = []
+    for _, row in rows.iterrows():
+        try:
+            _, message = repository.reprocess_campaign(session, row["CAMPAIGN_ID"], reason)
+        except Exception as exc:
+            message = f"ERROR: {exc}"
+        results.append(f"{row['CAMPAIGN_DISPLAY_NAME']}: {message}")
+    return results
+
+
 def _campaign_list(session):
     st.subheader("Existing campaigns")
     campaigns = repository.campaigns(session)
@@ -216,6 +227,26 @@ def _campaign_list(session):
                     if ui.require_reason(reason):
                         ui.run_action(SCOPE, lambda: _bulk_activate(session, activatable, reason.strip()),
                                       lambda results: "\n".join(results))
+
+    reprocessable = filtered[filtered["SOURCE_CHANGE_PENDING_FLAG"] == True]  # noqa: E712
+    if not reprocessable.empty:
+        st.caption("Select campaigns below to Reprocess several at once (ACM source changed since "
+                   "each was activated).")
+        reprocess_options = list(reprocessable.index)
+        reprocess_chosen = st.multiselect(
+            "Campaigns to reprocess together", reprocess_options, key="cc_bulk_reprocess_select",
+            format_func=lambda i: reprocessable.loc[i, "CAMPAIGN_DISPLAY_NAME"],
+        )
+        if reprocess_chosen:
+            reprocessable_rows = reprocessable.loc[reprocess_chosen]
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                reprocess_reason = ui.reason_input("cc_bulk_reprocess_reason")
+                if st.button(f"Reprocess {len(reprocessable_rows)} selected", type="primary",
+                              icon=":material/sync:", key="cc_bulk_reprocess"):
+                    if ui.require_reason(reprocess_reason):
+                        ui.run_action(SCOPE, lambda: _bulk_reprocess(
+                            session, reprocessable_rows, reprocess_reason.strip()),
+                            lambda results: "\n".join(results))
 
     if st.session_state.get(ui.CAMPAIGN_KEY):
         st.caption("Click a single row to switch the active campaign for all tabs, or select "
