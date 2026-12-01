@@ -57,7 +57,7 @@ def _color_sections(segments, descriptions):
     return ids, is_first
 
 
-def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, key):
+def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, key, white_cols=()):
     """A single table that's both colored (by segment, matching the Matrix Creation Tool) and
     editable (editable_cols). Built on AgGrid, but deliberately never using AgGrid's JsCode
     feature: Snowflake's CSP for this app disallows evaluating a string as JavaScript, which is
@@ -68,11 +68,16 @@ def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, 
     evaluated as script, so it isn't affected by the restriction. Every editable column is a
     static `editable=True`, never a JsCode function, so there's no way to lock only *some* cells
     of a column (e.g. only the first row of a color-coded section for Volume) -- the caller
-    handles that by leaving the other cells blank and ignoring whatever ends up in them."""
+    handles that by leaving the other cells blank and ignoring whatever ends up in them.
+    `white_cols` stays white regardless of row color, matching the Matrix Creation Tool's own
+    look (only its segment-identity columns are colored, not Quantity/Owner-Approver) -- done the
+    same CSS-only way, by overriding those columns' cells specifically."""
     custom_css = {}
     for i, color in enumerate(row_colors):
         if color:
             custom_css[f'.ag-row[row-index="{i}"]'] = {"background-color": f"{color} !important"}
+    for col in white_cols:
+        custom_css[f'.ag-cell[col-id="{col}"]'] = {"background-color": "#ffffff !important"}
 
     gb = GridOptionsBuilder.from_dataframe(frame.copy())
     gb.configure_default_column(resizable=True, editable=False, sortable=False, filter=False)
@@ -290,6 +295,7 @@ def render(session):
         edited = _colored_editable_table(
             type_frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
             tooltips=tooltips, height=74 + 32 * len(type_frame), key=f"psp_editor_{c['id']}",
+            white_cols=(QTY_LABEL, OWNER_LABEL),
         )
 
         section_volume = {section_ids[i]: ui.num(edited.loc[i, VOL_LABEL])
