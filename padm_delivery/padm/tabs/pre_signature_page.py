@@ -221,13 +221,26 @@ def render(session):
                    "exists for this month yet.")
     for c in campaigns:
         if c["source_change_pending"]:
-            w1, w2 = st.columns([5, 1])
-            w1.warning(f"**New ACM data is available for {c['name']}.** Refresh before making "
-                       "additional changes here, then use Reprocess on the Campaign tab to pull "
-                       "in the latest data.", icon=":material/sync_problem:")
-            if w2.button("Refresh", key=f"psp_refresh_{c['id']}"):
-                ui.clear_read_cache()
-                st.rerun()
+            st.warning(f"**New ACM data is available for {c['name']}.** Reprocess pulls it in now -- "
+                       "carries forward the saved Volume/Quantity/Owner-Approver entries below "
+                       "(matched by reservation code) and resets this campaign's status to DRAFT.",
+                       icon=":material/sync_problem:")
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                reprocess_reason = ui.reason_input(f"psp_reprocess_reason_{c['id']}")
+                if st.button("Reprocess now", type="primary", icon=":material/sync:",
+                             key=f"psp_reprocess_{c['id']}"):
+                    if ui.require_reason(reprocess_reason):
+                        ui.run_action(
+                            SCOPE,
+                            lambda cid=c["id"], r=reprocess_reason.strip():
+                                repository.reprocess_campaign(session, cid, r),
+                            lambda result: result[1],
+                        )
+                if st.button("Refresh only", key=f"psp_refresh_{c['id']}",
+                             help="Just re-reads from the database without pulling in new ACM "
+                                  "data -- use this if something else already changed it."):
+                    ui.clear_read_cache()
+                    st.rerun()
     st.caption("ACM offer data in the Matrix Creation Tool's column order, plus Volume / Quantity / "
                "Owner-Approver -- carried forward from the previous campaign for a matching offer "
                "(by reservation code) until saved here. K/MM shorthand accepted (160k, 2.7mm, 165,000). "
