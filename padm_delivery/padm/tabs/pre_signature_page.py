@@ -242,8 +242,10 @@ def render(session):
     # VW_PADM_SIGNATURE_PAGE_LIVE groups by segment as well as offer -- collapse to one row per
     if "CAMPAIGN_OFFER_ID" in rows.columns:
         rows = rows.drop_duplicates(subset="CAMPAIGN_OFFER_ID", keep="first")
-    rows["_SORT"] = [ui.segment_sort_rank(s, d) for s, d in
-                      zip(rows.get("ACM_SEGMENT", ""), rows.get("SEGMENT_DESCRIPTION", ""))]
+    blank_col = pd.Series([""] * len(rows), index=rows.index)
+    acm_segment = rows["ACM_SEGMENT"] if "ACM_SEGMENT" in rows.columns else blank_col
+    segment_description = rows["SEGMENT_DESCRIPTION"] if "SEGMENT_DESCRIPTION" in rows.columns else blank_col
+    rows["_SORT"] = [ui.segment_sort_rank(s, d) for s, d in zip(acm_segment, segment_description)]
     sort_cols = [c for c in ["_SORT", "CREDIT_BUREAU_SCORE", "TEST_TYPE"] if c in rows.columns]
     rows = rows.sort_values(sort_cols).drop(columns="_SORT").reset_index(drop=True)
 
