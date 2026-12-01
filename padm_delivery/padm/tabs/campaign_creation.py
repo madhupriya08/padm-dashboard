@@ -138,22 +138,22 @@ def _campaign_list(session):
     statuses = sorted(campaigns["STATUS"].unique())
     source_labels = ["Up to date", "Reprocess required", "Not checked"]
 
-    if st.session_state.get("cc_reset_filters_pending"):
-        for key in ("cc_list_year", "cc_list_month", "cc_list_type", "cc_list_status",
-                    "cc_list_source", "cc_list_name"):
-            st.session_state.pop(key, None)
-        st.session_state["cc_reset_filters_pending"] = False
+    # Reset works by handing the filter widgets a brand-new, never-before-seen key (a generation
+    # counter) rather than clearing their old key's stored value -- popping an existing widget's
+    # session_state entry doesn't reliably force it back to its default on every Streamlit
+    # version, but a genuinely new key always initializes fresh, no exceptions.
+    gen = st.session_state.get("cc_filter_generation", 0)
 
     f1, f2, f3 = st.columns(3)
-    year_filter = f1.selectbox("Filter by year", ["All"] + years, key="cc_list_year")
-    month_filter = f2.selectbox("Filter by month", ["All"] + MONTHS, key="cc_list_month")
-    type_filter = f3.selectbox("Filter by campaign type", ["All", "Main", "Remail"], key="cc_list_type")
+    year_filter = f1.selectbox("Filter by year", ["All"] + years, key=f"cc_list_year_{gen}")
+    month_filter = f2.selectbox("Filter by month", ["All"] + MONTHS, key=f"cc_list_month_{gen}")
+    type_filter = f3.selectbox("Filter by campaign type", ["All", "Main", "Remail"], key=f"cc_list_type_{gen}")
     f4, f5, f6 = st.columns(3)
-    status_filter = f4.selectbox("Filter by status", ["All"] + list(statuses), key="cc_list_status")
-    source_filter = f5.selectbox("Filter by source-change status", ["All"] + source_labels, key="cc_list_source")
-    name_filter = f6.text_input("Search campaign name", key="cc_list_name")
+    status_filter = f4.selectbox("Filter by status", ["All"] + list(statuses), key=f"cc_list_status_{gen}")
+    source_filter = f5.selectbox("Filter by source-change status", ["All"] + source_labels, key=f"cc_list_source_{gen}")
+    name_filter = f6.text_input("Search campaign name", key=f"cc_list_name_{gen}")
     if st.button("Reset filters", icon=":material/filter_alt_off:", key="cc_reset_filters"):
-        st.session_state["cc_reset_filters_pending"] = True
+        st.session_state["cc_filter_generation"] = gen + 1
         st.rerun()
 
     # Filters only narrow what's shown here -- none of them touch REPORTING_MONTH, CAMPAIGN_TYPE,
