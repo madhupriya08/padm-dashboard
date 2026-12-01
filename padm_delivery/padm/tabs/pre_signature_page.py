@@ -71,13 +71,20 @@ def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, 
     handles that by leaving the other cells blank and ignoring whatever ends up in them.
     `white_cols` stays white regardless of row color, matching the Matrix Creation Tool's own
     look (only its segment-identity columns are colored, not Quantity/Owner-Approver) -- done the
-    same CSS-only way, by overriding those columns' cells specifically."""
+    same CSS-only way, by overriding those columns' cells specifically. Colored rows are also
+    bolded, so the color-coded sections stand out even on a muted/pastel color. `height` is a hard
+    cap, not a function of row count -- AgGrid shows its own internal scrollbars (vertical for
+    rows, horizontal for columns, independent of each other) whenever content exceeds the space
+    it's given, so a fixed box here is what keeps the table itself from growing to the page's full
+    height or width."""
     custom_css = {}
     for i, color in enumerate(row_colors):
         if color:
-            custom_css[f'.ag-row[row-index="{i}"]'] = {"background-color": f"{color} !important"}
+            custom_css[f'.ag-row[row-index="{i}"]'] = {"background-color": f"{color} !important",
+                                                         "font-weight": "bold"}
     for col in white_cols:
-        custom_css[f'.ag-cell[col-id="{col}"]'] = {"background-color": "#ffffff !important"}
+        custom_css[f'.ag-cell[col-id="{col}"]'] = {"background-color": "#ffffff !important",
+                                                     "font-weight": "normal"}
 
     gb = GridOptionsBuilder.from_dataframe(frame.copy())
     gb.configure_default_column(resizable=True, editable=False, sortable=False, filter=False)
@@ -294,7 +301,7 @@ def render(session):
 
         edited = _colored_editable_table(
             type_frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
-            tooltips=tooltips, height=74 + 32 * len(type_frame), key=f"psp_editor_{c['id']}",
+            tooltips=tooltips, height=min(74 + 32 * len(type_frame), 420), key=f"psp_editor_{c['id']}",
             white_cols=(QTY_LABEL, OWNER_LABEL),
         )
 
