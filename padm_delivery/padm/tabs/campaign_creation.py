@@ -183,7 +183,8 @@ def _campaign_list(session):
 
     shown = filtered.drop(columns=["CAMPAIGN_ID", "SOURCE_MIN_MAIL_DATE", "SOURCE_MAX_MAIL_DATE",
                                     "SOURCE_CHANGE_PENDING_FLAG"]) \
-        .rename(columns={"CURRENT_WORKING_VERSION_NUMBER": "VERSION", "_SOURCE_LABEL": "Source Status"})
+        .rename(columns={"CURRENT_WORKING_VERSION_NUMBER": "VERSION", "_SOURCE_LABEL": "Source Status",
+                          "LAST_ACM_CHECK_RUN_TS": "Last ACM Check"})
 
     expanded = st.toggle("Expand table", key="cc_campaigns_expanded",
                           help="Standard view uses a fixed height with internal scrolling; "

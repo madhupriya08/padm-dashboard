@@ -30,7 +30,7 @@ def campaigns(session):
         f"""
         SELECT CAMPAIGN_ID, CAMPAIGN_DISPLAY_NAME, REPORTING_MONTH, CAMPAIGN_TYPE, STATUS,
                CURRENT_WORKING_VERSION_NUMBER, SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE,
-               SOURCE_CHANGE_PENDING_FLAG, UPDATED_BY, UPDATED_TS
+               SOURCE_CHANGE_PENDING_FLAG, UPDATED_BY, UPDATED_TS, LAST_ACM_CHECK_RUN_TS
         FROM {SCHEMA}.VW_PADM_CAMPAIGN_CURRENT
         ORDER BY REPORTING_MONTH DESC, CAMPAIGN_TYPE
         """,
@@ -681,6 +681,19 @@ def check_acm_updates(session):
                     TRUE, T.SOURCE_CHANGE_PENDING_FLAG
                 ),
                 T.SOURCE_LAST_MODIFIED_CHECKED = S.LATEST_MODIFIED
+            """,
+        )
+        # The MERGE above only touches a campaign when ACM has a matching row for its reporting
+        # month/type -- a campaign whose month ACM hasn't loaded yet (e.g. a far-future month) is
+        # silently skipped, which looks like "the button didn't do anything" for that row. Stamp
+        # every activated campaign unconditionally so each one visibly reflects that a check ran,
+        # whether or not ACM had new data to compare against.
+        exec_sql(
+            session,
+            f"""
+            UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_1
+               SET LAST_ACM_CHECK_RUN_TS = CURRENT_TIMESTAMP()
+             WHERE STATUS <> 'NEW'
             """,
         )
         for _, row in newly_flagged.iterrows():
