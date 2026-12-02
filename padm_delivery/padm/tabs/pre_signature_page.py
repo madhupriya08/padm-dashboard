@@ -480,8 +480,12 @@ def render(session):
                 session, payload, reason.strip()))
 
     with st.expander("Change audit (saves, and ACM refreshes picked up by the daily check)", expanded=True):
+        # Scoped to this tab's own entries -- without this filter every other tab's change
+        # events (segment allocation, campaign activation/reprocess, etc.) show up here too,
+        # which is unrelated noise on a page about Pre Signature tracking fields.
         changes = pd.concat(
-            [repository.change_history(session, cid) for cid in campaign_ids], ignore_index=True
+            [repository.change_history(session, cid, entity_types=["PRE_SIGNATURE_DETAIL", "CAMPAIGN"])
+             for cid in campaign_ids], ignore_index=True
         ) if campaign_ids else pd.DataFrame()
         if not changes.empty:
             changes = _readable_changes(changes.sort_values("CHANGED_AT", ascending=False))
