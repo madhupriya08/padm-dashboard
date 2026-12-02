@@ -113,7 +113,11 @@ def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, 
     gb = GridOptionsBuilder.from_dataframe(frame.copy())
     gb.configure_default_column(resizable=True, editable=False, sortable=False, filter=False)
     for col in editable_cols:
-        gb.configure_column(col, editable=True, headerTooltip=tooltips.get(col))
+        # Force plain text, not AgGrid's auto-detected column type -- Volume/Quantity look
+        # numeric, but they accept free-form shorthand ("1M", "160k", "45%") that a numeric
+        # column's editor isn't built to take as typed.
+        gb.configure_column(col, editable=True, type=["textColumn"], cellEditor="agTextCellEditor",
+                             headerTooltip=tooltips.get(col))
     grid_options = gb.build()
 
     response = AgGrid(
