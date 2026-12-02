@@ -1,0 +1,34 @@
+name: Daily ACM source check
+
+on:
+  schedule:
+    # 7:00am America/Los_Angeles. GitHub Actions cron is UTC only and does not observe DST, so
+    # this is pinned to PST (UTC-8) -- during PDT (roughly March-November) this fires at 8:00am
+    # Pacific instead of 7:00am. Adjust the hour below if that drift matters for your use case.
+    - cron: '0 15 * * *'
+  workflow_dispatch: {}  # lets you trigger it manually from the Actions tab too
+
+jobs:
+  check-acm-updates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install snowflake-snowpark-python cryptography
+
+      - name: Run the ACM source check
+        working-directory: padm_delivery
+        env:
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+          SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+          SNOWFLAKE_DATABASE: ${{ secrets.SNOWFLAKE_DATABASE }}
+          SNOWFLAKE_SCHEMA: ${{ secrets.SNOWFLAKE_SCHEMA }}
+          SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+        run: python scripts/check_acm_updates.py
