@@ -57,7 +57,8 @@ def _color_sections(segments, descriptions):
     return ids, is_first
 
 
-def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, key, white_cols=()):
+def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, key, white_cols=(),
+                             red_cells=()):
     """A single table that's both colored (by segment, matching the Matrix Creation Tool) and
     editable (editable_cols). Built on AgGrid, but deliberately never using AgGrid's JsCode
     feature: Snowflake's CSP for this app disallows evaluating a string as JavaScript, which is
@@ -103,6 +104,11 @@ def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, 
     for col in white_cols:
         custom_css[f'.ag-cell[col-id="{col}"]'] = {"background-color": "#ffffff !important",
                                                      "font-weight": "normal"}
+    # Saved-value red text: a compound row+column attribute selector, still plain static CSS (no
+    # JsCode) -- more specific than the white_cols/row-color rules above so it wins on color alone
+    # while leaving background/font-weight to whichever of those still applies.
+    for row_i, col in red_cells:
+        custom_css[f'.ag-row[row-index="{row_i}"] .ag-cell[col-id="{col}"]'] = {"color": "#c00000 !important"}
 
     gb = GridOptionsBuilder.from_dataframe(frame.copy())
     gb.configure_default_column(resizable=True, editable=False, sortable=False, filter=False)
@@ -290,6 +296,23 @@ def render(session):
     for col in NEW_COLUMNS:
         saved[col] = [value_for(i, col) for i in rows.index]
 
+    def _is_saved_here(i, col):
+        """True only when this offer's value was actually saved for THIS campaign (in
+        DM_PADM_PRE_SIGNATURE_DETAIL) -- not merely carried forward from a prior month's
+        campaign, which is a suggested default, not yet confirmed here."""
+        if current_by_offer.empty:
+            return False
+        offer_id = rows.loc[i, "CAMPAIGN_OFFER_ID"]
+        if offer_id not in current_by_offer.index:
+            return False
+        value = current_by_offer.loc[offer_id, col]
+        return pd.notna(value) and str(value).strip() != ""
+
+    rows["_SAVED_VOL"] = [_is_saved_here(i, "TOTAL_AVAILABLE_VOLUME") for i in rows.index]
+    rows["_SAVED_QTY"] = [_is_saved_here(i, "QUANTITY_PERCENTAGE") or _is_saved_here(i, "QUANTITY_UNITS")
+                           for i in rows.index]
+    rows["_SAVED_OWNER"] = [_is_saved_here(i, "OWNER_APPROVER") for i in rows.index]
+
     # PROGRAM_CODE's source column may come back as PROGRAM instead, depending on how the view's
     PROGRAM_ALIASES = {"PROGRAM_CODE": ("PROGRAM_CODE", "PROGRAM")}
 
@@ -345,13 +368,26 @@ def render(session):
         type_frame = type_frame.copy()
         type_frame.loc[[i for i in type_rows.index if not first_in_section[i]], VOL_LABEL] = ""
 
+        # Cells whose value was actually saved for this campaign (not just carried forward from a
+        # prior month) render in red, so a reviewer can see at a glance what's confirmed here vs.
+        # still a suggested default.
+        red_cells = set()
+        for i in type_rows.index:
+            if first_in_section[i] and type_rows.loc[i, "_SAVED_VOL"]:
+                red_cells.add((i, VOL_LABEL))
+            if type_rows.loc[i, "_SAVED_QTY"]:
+                red_cells.add((i, QTY_LABEL))
+            if type_rows.loc[i, "_SAVED_OWNER"]:
+                red_cells.add((i, OWNER_LABEL))
+
         expanded = st.toggle("Expand table", key=f"psp_expanded_{c['id']}",
                               help="Standard view uses a fixed height with internal scrolling; "
                                    "expanded raises that height for a long offer list.")
         edited = _colored_editable_table(
             type_frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
             tooltips=tooltips, height=min(74 + 32 * len(type_frame), 900 if expanded else 420),
-            key=f"psp_editor_{c['id']}", white_cols=(QTY_LABEL, OWNER_LABEL),
+            key=f"psp_editor_{c['id']}", white_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
+            red_cells=red_cells,
         )
 
         section_volume = {section_ids[i]: ui.num(edited.loc[i, VOL_LABEL])
