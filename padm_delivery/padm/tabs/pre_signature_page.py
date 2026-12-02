@@ -453,13 +453,16 @@ def render(session):
             st.caption("Excel export needs the openpyxl package.")
 
         for i in type_rows.index:
+            volume_value = section_volume.get(section_ids[i])
             payload.append({
                 "CAMPAIGN_ID": type_rows.loc[i, "CAMPAIGN_ID"],
                 "CAMPAIGN_OFFER_ID": type_rows.loc[i, "CAMPAIGN_OFFER_ID"],
-                # Saved as text (matching QUANTITY_PERCENTAGE/QUANTITY_UNITS), not the parsed float
-                # directly -- TOTAL_AVAILABLE_VOLUME is a VARCHAR column now, not NUMBER.
-                "TOTAL_AVAILABLE_VOLUME": ui.format_volume(section_volume.get(section_ids[i]))
-                    if section_volume.get(section_ids[i]) is not None else None,
+                # Plain digits, no thousands separator -- Snowflake can implicitly cast "1000000"
+                # into a NUMBER column (so this still works before the SQL migration below is run),
+                # but NOT "1,000,000" (that cast fails and rolls back the whole save, every field,
+                # not just Volume -- confirmed as the cause of saves that used to work breaking).
+                # A plain digit string is just as valid once the column is VARCHAR, too.
+                "TOTAL_AVAILABLE_VOLUME": f"{volume_value:.0f}" if volume_value is not None else None,
                 "QUANTITY_PERCENTAGE": final_pct.loc[i] if pd.notna(final_pct.loc[i]) else None,
                 # final_units is left blank when a % was entered but this section has no Volume
                 # yet to compute units from -- that's a genuinely missing value, not a parse
