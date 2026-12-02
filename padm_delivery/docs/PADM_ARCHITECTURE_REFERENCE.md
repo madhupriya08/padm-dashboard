@@ -232,9 +232,10 @@ Segment Viewer is meant to eventually read from. Columns: `MAILFILE_CELL_ID` (PK
 **`DM_PADM_PRE_SIGNATURE_DETAIL`** — 🟢 Repo-known (`pre_signature_detail_table.sql`). Pre
 Signature Page's 3 tracking fields, soft-versioned per offer (not per segment). Columns:
 `PRE_SIGNATURE_DETAIL_ID` (PK), `CAMPAIGN_ID` (FK), `CAMPAIGN_OFFER_ID` (FK),
-`TOTAL_AVAILABLE_VOLUME`, `QUANTITY_PERCENTAGE`, `QUANTITY_UNITS` (both free-text — a value ending
-in `%` goes in the first, a flat number in the second; the single on-screen "Quantity" box is just
-these two fields combined/split in the UI layer), `OWNER_APPROVER`, `IS_CURRENT`, `CHANGE_REASON`,
+`TOTAL_AVAILABLE_VOLUME`, `QUANTITY_PERCENTAGE`, `QUANTITY_UNITS` — all three free-text (VARCHAR),
+not numeric, because the app accepts "160k"/"2.7mm"-style shorthand on all of them, not just plain
+digits. For Quantity, a value ending in `%` goes in the first, a flat number in the second; the
+single on-screen "Quantity" box is just these two fields combined/split in the UI layer. `OWNER_APPROVER`, `IS_CURRENT`, `CHANGE_REASON`,
 `CREATED_BY`, `CREATED_TS`, `VALID_TO_TS`.
 
 **`DM_PADM_CHANGE_EVENT`** — 🔴 Live-only. The generic "what changed" audit log, one row per field-
@@ -649,7 +650,7 @@ erDiagram
         varchar PRE_SIGNATURE_DETAIL_ID PK
         varchar CAMPAIGN_ID FK
         varchar CAMPAIGN_OFFER_ID FK
-        number TOTAL_AVAILABLE_VOLUME
+        varchar TOTAL_AVAILABLE_VOLUME
         varchar QUANTITY_PERCENTAGE
         varchar QUANTITY_UNITS
         boolean IS_CURRENT

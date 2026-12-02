@@ -329,7 +329,10 @@ def render(session):
     frame = pd.DataFrame(index=rows.index)
     for source, label in ui.MATRIX_COLUMNS:
         frame[label] = _matrix_source(source)
-    frame[VOL_LABEL] = saved["TOTAL_AVAILABLE_VOLUME"].map(ui.format_volume)
+    # TOTAL_AVAILABLE_VOLUME is stored as text (see payload below), same as the Quantity columns --
+    # parse before formatting so this still works whether the saved value is the new comma-free
+    # numeric string, an older row saved back when the column was NUMBER, or carried-forward text.
+    frame[VOL_LABEL] = saved["TOTAL_AVAILABLE_VOLUME"].map(lambda v: _display_text(v, ui.parse_volume, ui.format_volume))
     frame[QTY_LABEL] = [_saved_quantity_display(saved.loc[i, "QUANTITY_PERCENTAGE"],
                                                  saved.loc[i, "QUANTITY_UNITS"]) for i in rows.index]
     frame[OWNER_LABEL] = saved["OWNER_APPROVER"].map(_text)
@@ -453,7 +456,10 @@ def render(session):
             payload.append({
                 "CAMPAIGN_ID": type_rows.loc[i, "CAMPAIGN_ID"],
                 "CAMPAIGN_OFFER_ID": type_rows.loc[i, "CAMPAIGN_OFFER_ID"],
-                "TOTAL_AVAILABLE_VOLUME": section_volume.get(section_ids[i]),
+                # Saved as text (matching QUANTITY_PERCENTAGE/QUANTITY_UNITS), not the parsed float
+                # directly -- TOTAL_AVAILABLE_VOLUME is a VARCHAR column now, not NUMBER.
+                "TOTAL_AVAILABLE_VOLUME": ui.format_volume(section_volume.get(section_ids[i]))
+                    if section_volume.get(section_ids[i]) is not None else None,
                 "QUANTITY_PERCENTAGE": final_pct.loc[i] if pd.notna(final_pct.loc[i]) else None,
                 # final_units is left blank when a % was entered but this section has no Volume
                 # yet to compute units from -- that's a genuinely missing value, not a parse
