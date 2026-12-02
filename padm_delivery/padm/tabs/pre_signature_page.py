@@ -390,7 +390,11 @@ def render(session):
             red_cells=red_cells,
         )
 
-        section_volume = {section_ids[i]: ui.num(edited.loc[i, VOL_LABEL])
+        # ui.num() only parses a plain number -- it can't read the "1M"/"160k"-style shorthand
+        # this field's own tooltip says is accepted, so anything typed that way silently became
+        # None here and saved as blank. ui.parse_volume() is the shorthand-aware parser already
+        # used for Quantity below; Volume needs the same one.
+        section_volume = {section_ids[i]: ui.parse_volume(edited.loc[i, VOL_LABEL])
                            for i in type_rows.index if first_in_section[i]}
 
         final_pct = pd.Series(index=type_rows.index, dtype=object)
