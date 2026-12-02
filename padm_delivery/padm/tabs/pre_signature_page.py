@@ -58,7 +58,7 @@ def _color_sections(segments, descriptions):
 
 
 def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, key, white_cols=(),
-                             red_cells=()):
+                             red_cells=(), muted_cells=()):
     """A single table that's both colored (by segment, matching the Matrix Creation Tool) and
     editable (editable_cols). Built on AgGrid, but deliberately never using AgGrid's JsCode
     feature: Snowflake's CSP for this app disallows evaluating a string as JavaScript, which is
@@ -109,6 +109,14 @@ def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, 
     # while leaving background/font-weight to whichever of those still applies.
     for row_i, col in red_cells:
         custom_css[f'.ag-row[row-index="{row_i}"] .ag-cell[col-id="{col}"]'] = {"color": "#c00000 !important"}
+    # Visually marks a cell that's technically still editable (AgGrid can't lock individual cells
+    # without JsCode) but whose value is never read on save -- e.g. every Volume row but the first
+    # of its color-coded section. Greyed out + not-allowed cursor, so it reads as "not this one"
+    # instead of an inviting empty box, without changing what actually gets saved.
+    for row_i, col in muted_cells:
+        custom_css[f'.ag-row[row-index="{row_i}"] .ag-cell[col-id="{col}"]'] = {
+            "background-color": "#f0f0f0 !important", "color": "#999999 !important",
+            "font-style": "italic", "cursor": "not-allowed !important"}
 
     gb = GridOptionsBuilder.from_dataframe(frame.copy())
     gb.configure_default_column(resizable=True, editable=False, sortable=False, filter=False)
@@ -365,15 +373,18 @@ def render(session):
         section_ids, first_in_section = _color_sections(segments, descriptions)
         row_colors = [ui.segment_color(s, d) for s, d in zip(segments, descriptions)]
 
-        # Volume is a color-section value, not a per-offer one -- blank it on every row but the
-        # first of each section; only that first row's value is read back out below, regardless
-        # of whether something also ends up typed into one of the blank ones. AgGrid can only mark
-        # a whole column editable (no per-cell editable without JsCode, which this account's CSP
-        # blocks), so there's no way to stop someone from typing into a non-first row in the grid
-        # itself -- it's simply ignored on save, same as every other editable column's stray edits
-        # outside their intended cells.
+        # Volume is a color-section value, not a per-offer one -- only the first row of each
+        # section's value is read back out below. AgGrid can only mark a whole column editable (no
+        # per-cell editable without JsCode, which this account's CSP blocks), so typing into a
+        # non-first row is still physically possible and is silently ignored on save -- confirmed
+        # live as a real source of confusion (a value typed there looks like it's sitting right in
+        # the grid, so it looks saved, but it never gets read into the save payload at all). Rather
+        # than leave those cells blank and inviting, mark them clearly as "not this one": replaced
+        # with a placeholder and greyed out via muted_cells below, in both the grid and the Excel
+        # export, so it's obvious at a glance which row Volume is actually taken from.
+        non_first = [i for i in type_rows.index if not first_in_section[i]]
         type_frame = type_frame.copy()
-        type_frame.loc[[i for i in type_rows.index if not first_in_section[i]], VOL_LABEL] = ""
+        type_frame.loc[non_first, VOL_LABEL] = "(same as section's first row)"
 
         # Cells whose value was actually saved for this campaign (not just carried forward from a
         # prior month) render in red, so a reviewer can see at a glance what's confirmed here vs.
@@ -386,6 +397,7 @@ def render(session):
                 red_cells.add((i, QTY_LABEL))
             if type_rows.loc[i, "_SAVED_OWNER"]:
                 red_cells.add((i, OWNER_LABEL))
+        muted_cells = {(i, VOL_LABEL) for i in non_first}
 
         expanded = st.toggle("Expand table", key=f"psp_expanded_{c['id']}",
                               help="Standard view uses a fixed height with internal scrolling; "
@@ -394,7 +406,7 @@ def render(session):
             type_frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
             tooltips=tooltips, height=min(74 + 32 * len(type_frame), 900 if expanded else 420),
             key=f"psp_editor_{c['id']}", white_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
-            red_cells=red_cells,
+            red_cells=red_cells, muted_cells=muted_cells,
         )
 
         # ui.num() only parses a plain number -- it can't read the "1M"/"160k"-style shorthand
