@@ -690,6 +690,12 @@ _ACM_LATEST_SOURCE = f"""
            MAX(O.LAST_MODIFIED_DATE) AS LATEST_MODIFIED
     FROM CSTONE_BIZ.REFERENCE.T_ACM_CAMPAIGN_OFFERS AS O
     WHERE {_ACM_MANDATORY_FILTER}
+      -- Without this, the scan covers every month ACM has ever recorded (years of history,
+      -- most of it irrelevant to any real campaign) -- bounding it to the earliest month any
+      -- non-NEW PADM campaign actually cares about cuts that down to just the real range.
+      AND O.CAMPAIGN_GROUP_MAIL_DATE >= (
+          SELECT MIN(REPORTING_MONTH) FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE STATUS <> 'NEW'
+      )
     GROUP BY 1, 2
 """
 
