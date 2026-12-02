@@ -386,7 +386,18 @@ def activate_campaign(session, campaign_id, reason):
                    SET STATUS = 'DRAFT', ACTIVE_FLAG = TRUE, SOURCE_CHANGE_PENDING_FLAG = FALSE,
                        CURRENT_SOURCE_VERSION_NUMBER = %(next_version)s,
                        ROW_VERSION = COALESCE(ROW_VERSION, 0) + 1,
-                       UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP()
+                       UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP(),
+                       -- Without this, SOURCE_LAST_MODIFIED_CHECKED stays NULL after activation,
+                       -- so the very next ACM check treats "never checked" as "older than
+                       -- anything" and immediately flags this freshly-activated campaign as
+                       -- having new data -- a false positive, since it was just snapshotted with
+                       -- the current data. Set it to the same value check_acm_updates() would
+                       -- compute, so the next real check only fires on a genuine later change.
+                       SOURCE_LAST_MODIFIED_CHECKED = COALESCE(
+                           (SELECT S.LATEST_MODIFIED FROM ({_ACM_LATEST_SOURCE}) AS S
+                             WHERE S.REPORTING_MONTH = %(reporting_month)s AND S.CAMPAIGN_TYPE = %(type)s),
+                           SOURCE_LAST_MODIFIED_CHECKED
+                       )
                  WHERE CAMPAIGN_ID = %(campaign_id)s
                 """,
                 binds,
@@ -616,7 +627,15 @@ def reprocess_campaign(session, campaign_id, reason):
                        CURRENT_SOURCE_VERSION_NUMBER = %(next_version)s,
                        CURRENT_WORKING_VERSION_NUMBER = COALESCE(CURRENT_WORKING_VERSION_NUMBER, 1) + 1,
                        ROW_VERSION = COALESCE(ROW_VERSION, 0) + 1,
-                       UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP()
+                       UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP(),
+                       -- Same reason as activate_campaign() -- without this, the very next ACM
+                       -- check would immediately re-flag this campaign even though it was just
+                       -- reprocessed with the current data.
+                       SOURCE_LAST_MODIFIED_CHECKED = COALESCE(
+                           (SELECT S.LATEST_MODIFIED FROM ({_ACM_LATEST_SOURCE}) AS S
+                             WHERE S.REPORTING_MONTH = %(reporting_month)s AND S.CAMPAIGN_TYPE = %(type)s),
+                           SOURCE_LAST_MODIFIED_CHECKED
+                       )
                  WHERE CAMPAIGN_ID = %(campaign_id)s
                 """,
                 binds,
