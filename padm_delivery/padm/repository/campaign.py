@@ -181,6 +181,30 @@ def create_manual_campaign(session, reporting_month, campaign_type):
     return campaign_id
 
 
+def rename_campaign(session, campaign_id, new_name, reason):
+    rows = session.sql(
+        f"SELECT CAMPAIGN_DISPLAY_NAME FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
+        params=[campaign_id],
+    ).collect()
+    if not rows:
+        raise ProcedureError("Campaign was not found.")
+    old_name = rows[0][0]
+    with transaction(session):
+        exec_sql(
+            session,
+            f"""
+            UPDATE {SCHEMA}.DM_PADM_CAMPAIGN_1
+               SET CAMPAIGN_DISPLAY_NAME = %(name)s, ROW_VERSION = COALESCE(ROW_VERSION, 0) + 1,
+                   UPDATED_BY = CURRENT_USER(), UPDATED_TS = CURRENT_TIMESTAMP()
+             WHERE CAMPAIGN_ID = %(campaign_id)s
+            """,
+            {"name": new_name, "campaign_id": campaign_id},
+        )
+        _change_event(session, campaign_id, "CAMPAIGN", campaign_id, "RENAMED",
+                      {"CAMPAIGN_DISPLAY_NAME": old_name}, {"CAMPAIGN_DISPLAY_NAME": new_name}, reason)
+    return f"Renamed to \"{new_name}\"."
+
+
 class _ActivationValidationFailed(Exception):
     pass
 

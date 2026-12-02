@@ -80,6 +80,13 @@ def _discover_section(session):
             c2.metric("ACM offers", f"{len(offers):,}", border=True)
             st.dataframe(offers, hide_index=True, height=250, key=f"cc_offers_{campaign_type}")
 
+    custom_name = st.text_input(
+        "Custom campaign name (optional)", key="cc_custom_name",
+        placeholder=f"Leave blank for the auto-generated name, e.g. \"{MONTHS[reporting_month.month - 1]} "
+                    f"{reporting_month.year} Main Campaign\"",
+        help="If both Main and Remail are created together, \" - Main\"/\" - Remail\" is appended "
+             "to tell them apart.")
+
     def _create():
         created = []
         for campaign_type in to_create:
@@ -90,6 +97,11 @@ def _discover_section(session):
                 campaign_id = repository.discover_campaign(session, reporting_month, campaign_type)
             if campaign_id is not None:
                 created.append((campaign_type, campaign_id))
+        if custom_name.strip():
+            suffix = {"MAIN": " - Main", "REMAIL": " - Remail"} if len(created) > 1 else {"MAIN": "", "REMAIL": ""}
+            for campaign_type, campaign_id in created:
+                repository.rename_campaign(session, campaign_id, custom_name.strip() + suffix[campaign_type],
+                                            "Custom name set at creation")
         return created
 
     st.subheader("Create campaign(s)")

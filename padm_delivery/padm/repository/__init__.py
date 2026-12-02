@@ -17,6 +17,7 @@ from .campaign import (
     existing_campaign_for_month,
     mark_source_change_pending_demo,
     previous_campaign,
+    rename_campaign,
     reprocess_campaign,
     transition_status,
     workflow_history,
