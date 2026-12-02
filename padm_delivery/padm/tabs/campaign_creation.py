@@ -155,12 +155,15 @@ def _campaign_list(session):
     if st.button("Reset filters", icon=":material/filter_alt_off:", key="cc_reset_filters"):
         st.session_state["cc_filter_generation"] = gen + 1
         st.rerun()
-    hide_no_source = st.checkbox(
-        "Hide NEW campaigns with no ACM or mailfile data", value=True, key=f"cc_hide_no_source_{gen}",
-        help="A campaign that's never been activated and has nothing in either real source for "
-             "its reporting month is just a dead placeholder -- hide it. Already-activated "
-             "campaigns (anything past NEW) are never hidden by this, since they already have "
-             "real data snapshotted.")
+    # A straight year cutoff, not a "does real data exist" check -- ACM/mailfile turned out to
+    # still have data for several old months, so checking for its presence didn't actually
+    # decline the list down to recent work. Already-activated campaigns (anything past NEW) are
+    # never hidden by this, since they already have real data snapshotted regardless of age.
+    hide_old_new = st.checkbox(
+        "Hide NEW campaigns from before 2024", value=True, key=f"cc_hide_old_new_{gen}",
+        help="NEW (never-activated) campaigns from 2023 and earlier are old discovery "
+             "placeholders, not real upcoming work -- hide them. Doesn't affect anything already "
+             "activated (DRAFT/IN_PROGRESS/PENDING_APPROVAL/APPROVED), no matter how old.")
 
     # Filters only narrow what's shown here -- none of them touch REPORTING_MONTH, CAMPAIGN_TYPE,
     # STATUS, or SOURCE_CHANGE_PENDING_FLAG in the database.
@@ -182,9 +185,9 @@ def _campaign_list(session):
         filtered = filtered[filtered["_SOURCE_LABEL"] == label_by_choice[source_filter]]
     if name_filter.strip():
         filtered = filtered[filtered["CAMPAIGN_DISPLAY_NAME"].str.contains(name_filter.strip(), case=False, na=False)]
-    if hide_no_source:
+    if hide_old_new:
         filtered = filtered[(filtered["STATUS"] != "NEW") |
-                             (filtered["HAS_ACM_DATA"] & filtered["HAS_MAILFILE_DATA"])]
+                             (filtered["REPORTING_MONTH"].apply(lambda d: d.year) >= 2024)]
     if filtered.empty:
         st.caption("No campaigns match this filter.")
         return
