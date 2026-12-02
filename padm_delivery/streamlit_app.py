@@ -151,6 +151,7 @@ def main() -> None:
 
     st.sidebar.checkbox("Debug mode", key="debug_mode",
                          help="Show full Python tracebacks alongside error messages, for diagnosing issues live.")
+    ui.maybe_check_acm_updates(session)
     campaign = ui.campaign_context(session)
 
     if campaign is None:

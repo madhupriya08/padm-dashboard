@@ -1,6 +1,7 @@
 import colorsys
 import math
 import re
+import time
 import traceback
 
 import pandas as pd
@@ -233,6 +234,27 @@ def refresh_button():
     if st.button("Refresh data", icon=":material/refresh:", help="Re-read everything from Snowflake"):
         clear_read_cache()
         st.rerun()
+
+
+_ACM_AUTO_CHECK_MIN_INTERVAL = 600
+
+
+def maybe_check_acm_updates(session):
+    """Opportunistic version of the same check the daily 7am task runs -- whoever opens the app
+    at any point in the day re-triggers it, so a campaign gets flagged (and its "new ACM data"
+    banner shown) the moment someone is actually looking at it, not just once a day. Rate-limited
+    per session (not per click) so it doesn't re-run the underlying MERGE on every rerun a normal
+    page interaction already causes -- failures are swallowed since this is a background
+    convenience check, never something that should block the page from rendering."""
+    last = st.session_state.get("_acm_auto_check_last")
+    now = time.time()
+    if last is not None and now - last < _ACM_AUTO_CHECK_MIN_INTERVAL:
+        return
+    st.session_state["_acm_auto_check_last"] = now
+    try:
+        repository.check_acm_updates(session)
+    except Exception:
+        pass
 
 
 def num(value):
