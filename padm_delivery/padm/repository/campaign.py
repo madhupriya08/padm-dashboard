@@ -1,6 +1,6 @@
 import uuid
 
-from padm.db import SCHEMA, ProcedureError, df, exec_sql, rows_affected, transaction
+from padm.db import ACM, SCHEMA, ProcedureError, df, exec_sql, rows_affected, transaction
 
 from ._shared import _change_event
 
@@ -24,15 +24,36 @@ def campaign_header(session, campaign_id):
     )
 
 
+_MAILFILE_MONTHS = f"""
+    SELECT DISTINCT DATE_TRUNC('MONTH', MAIL_DATE)::DATE AS REPORTING_MONTH FROM {ACM}.T_EXPERIAN_MAILFILE
+    UNION
+    SELECT DISTINCT DATE_TRUNC('MONTH', MAIL_DATE)::DATE FROM {ACM}.T_TRANSUNION_MAILFILE
+    UNION
+    SELECT DISTINCT DATE_TRUNC('MONTH', MAIL_DATE)::DATE FROM {ACM}.T_MAP_MAILFILE
+"""
+
+
 def campaigns(session):
+    # HAS_ACM_DATA / HAS_MAILFILE_DATA tell the UI whether either real source still has anything
+    # for this campaign's reporting month -- used to let a NEW (never-activated) campaign with no
+    # real data anywhere be hidden from the list, instead of every historical month ACM has ever
+    # recorded showing up as a dead placeholder row forever. Meaningless for an already-activated
+    # campaign (it already has real snapshotted data by definition), so the UI only applies this
+    # as a filter to STATUS = 'NEW' rows.
     return df(
         session,
         f"""
-        SELECT CAMPAIGN_ID, CAMPAIGN_DISPLAY_NAME, REPORTING_MONTH, CAMPAIGN_TYPE, STATUS,
-               CURRENT_WORKING_VERSION_NUMBER, SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE,
-               SOURCE_CHANGE_PENDING_FLAG, UPDATED_BY, UPDATED_TS, LAST_ACM_CHECK_RUN_TS
-        FROM {SCHEMA}.VW_PADM_CAMPAIGN_CURRENT
-        ORDER BY REPORTING_MONTH DESC, CAMPAIGN_TYPE
+        SELECT T.CAMPAIGN_ID, T.CAMPAIGN_DISPLAY_NAME, T.REPORTING_MONTH, T.CAMPAIGN_TYPE, T.STATUS,
+               T.CURRENT_WORKING_VERSION_NUMBER, T.SOURCE_MIN_MAIL_DATE, T.SOURCE_MAX_MAIL_DATE,
+               T.SOURCE_CHANGE_PENDING_FLAG, T.UPDATED_BY, T.UPDATED_TS, T.LAST_ACM_CHECK_RUN_TS,
+               IFF(A.REPORTING_MONTH IS NOT NULL, TRUE, FALSE) AS HAS_ACM_DATA,
+               IFF(M.REPORTING_MONTH IS NOT NULL, TRUE, FALSE) AS HAS_MAILFILE_DATA
+        FROM {SCHEMA}.VW_PADM_CAMPAIGN_CURRENT AS T
+        LEFT JOIN ({_ACM_LATEST_SOURCE}) AS A
+               ON A.REPORTING_MONTH = T.REPORTING_MONTH AND A.CAMPAIGN_TYPE = T.CAMPAIGN_TYPE
+        LEFT JOIN ({_MAILFILE_MONTHS}) AS M
+               ON M.REPORTING_MONTH = T.REPORTING_MONTH
+        ORDER BY T.REPORTING_MONTH DESC, T.CAMPAIGN_TYPE
         """,
     )
 

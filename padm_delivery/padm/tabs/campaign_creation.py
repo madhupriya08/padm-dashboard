@@ -155,6 +155,12 @@ def _campaign_list(session):
     if st.button("Reset filters", icon=":material/filter_alt_off:", key="cc_reset_filters"):
         st.session_state["cc_filter_generation"] = gen + 1
         st.rerun()
+    hide_no_source = st.checkbox(
+        "Hide NEW campaigns with no ACM or mailfile data", value=True, key=f"cc_hide_no_source_{gen}",
+        help="A campaign that's never been activated and has nothing in either real source for "
+             "its reporting month is just a dead placeholder -- hide it. Already-activated "
+             "campaigns (anything past NEW) are never hidden by this, since they already have "
+             "real data snapshotted.")
 
     # Filters only narrow what's shown here -- none of them touch REPORTING_MONTH, CAMPAIGN_TYPE,
     # STATUS, or SOURCE_CHANGE_PENDING_FLAG in the database.
@@ -176,13 +182,16 @@ def _campaign_list(session):
         filtered = filtered[filtered["_SOURCE_LABEL"] == label_by_choice[source_filter]]
     if name_filter.strip():
         filtered = filtered[filtered["CAMPAIGN_DISPLAY_NAME"].str.contains(name_filter.strip(), case=False, na=False)]
+    if hide_no_source:
+        filtered = filtered[(filtered["STATUS"] != "NEW") |
+                             (filtered["HAS_ACM_DATA"] & filtered["HAS_MAILFILE_DATA"])]
     if filtered.empty:
         st.caption("No campaigns match this filter.")
         return
     filtered = filtered.reset_index(drop=True)
 
     shown = filtered.drop(columns=["CAMPAIGN_ID", "SOURCE_MIN_MAIL_DATE", "SOURCE_MAX_MAIL_DATE",
-                                    "SOURCE_CHANGE_PENDING_FLAG"]) \
+                                    "SOURCE_CHANGE_PENDING_FLAG", "HAS_ACM_DATA", "HAS_MAILFILE_DATA"]) \
         .rename(columns={"CURRENT_WORKING_VERSION_NUMBER": "VERSION", "_SOURCE_LABEL": "Source Status",
                           "LAST_ACM_CHECK_RUN_TS": "Last ACM Check"})
 
