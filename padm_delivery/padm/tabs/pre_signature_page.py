@@ -348,9 +348,7 @@ def render(session):
     st.subheader("Offers")
     reason = ui.reason_input(f"psp_reason_{campaign['id']}", disabled=locked)
     tooltips = {
-        VOL_LABEL: "Entered once per color-coded section, on its first row -- every other row "
-        "in that section is blank and ignored even if something is typed there. K/MM shorthand "
-        "accepted (160k, 2.7mm, 165,000).",
+        VOL_LABEL: "Entered per offer (per row). K/MM shorthand accepted (160k, 2.7mm, 165,000).",
         QTY_LABEL: "A value ending in % for a percentage of this row's Volume (e.g. 45%), or a "
         "plain number/K/MM for a flat amount (e.g. 160k).",
     }
@@ -370,34 +368,23 @@ def render(session):
 
         segments = type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index))
         descriptions = type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index))
-        section_ids, first_in_section = _color_sections(segments, descriptions)
         row_colors = [ui.segment_color(s, d) for s, d in zip(segments, descriptions)]
 
-        # Volume is a color-section value, not a per-offer one -- only the first row of each
-        # section's value is read back out below. AgGrid can only mark a whole column editable (no
-        # per-cell editable without JsCode, which this account's CSP blocks), so typing into a
-        # non-first row is still physically possible and is silently ignored on save -- confirmed
-        # live as a real source of confusion (a value typed there looks like it's sitting right in
-        # the grid, so it looks saved, but it never gets read into the save payload at all). Rather
-        # than leave those cells blank and inviting, mark them clearly as "not this one": replaced
-        # with a placeholder and greyed out via muted_cells below, in both the grid and the Excel
-        # export, so it's obvious at a glance which row Volume is actually taken from.
-        non_first = [i for i in type_rows.index if not first_in_section[i]]
+        # Volume is entered per offer (per row) -- every row's cell is independently editable and
+        # saved as typed, not shared across a color-coded section.
         type_frame = type_frame.copy()
-        type_frame.loc[non_first, VOL_LABEL] = "(same as section's first row)"
 
         # Cells whose value was actually saved for this campaign (not just carried forward from a
         # prior month) render in red, so a reviewer can see at a glance what's confirmed here vs.
         # still a suggested default.
         red_cells = set()
         for i in type_rows.index:
-            if first_in_section[i] and type_rows.loc[i, "_SAVED_VOL"]:
+            if type_rows.loc[i, "_SAVED_VOL"]:
                 red_cells.add((i, VOL_LABEL))
             if type_rows.loc[i, "_SAVED_QTY"]:
                 red_cells.add((i, QTY_LABEL))
             if type_rows.loc[i, "_SAVED_OWNER"]:
                 red_cells.add((i, OWNER_LABEL))
-        muted_cells = {(i, VOL_LABEL) for i in non_first}
 
         expanded = st.toggle("Expand table", key=f"psp_expanded_{c['id']}",
                               help="Standard view uses a fixed height with internal scrolling; "
@@ -406,22 +393,21 @@ def render(session):
             type_frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
             tooltips=tooltips, height=min(74 + 32 * len(type_frame), 900 if expanded else 420),
             key=f"psp_editor_{c['id']}", white_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
-            red_cells=red_cells, muted_cells=muted_cells,
+            red_cells=red_cells,
         )
 
         # ui.num() only parses a plain number -- it can't read the "1M"/"160k"-style shorthand
         # this field's own tooltip says is accepted, so anything typed that way silently became
         # None here and saved as blank. ui.parse_volume() is the shorthand-aware parser already
-        # used for Quantity below; Volume needs the same one.
-        section_volume = {section_ids[i]: ui.parse_volume(edited.loc[i, VOL_LABEL])
-                           for i in type_rows.index if first_in_section[i]}
+        # used for Quantity below; Volume needs the same one. Per-row now, not per-section.
+        row_volume = {i: ui.parse_volume(edited.loc[i, VOL_LABEL]) for i in type_rows.index}
 
         final_pct = pd.Series(index=type_rows.index, dtype=object)
         final_units = pd.Series(index=type_rows.index, dtype=object)
         parsed_qty = pd.Series(False, index=type_rows.index, dtype=bool)
         over_allocated_errors = []
         for i in type_rows.index:
-            volume = section_volume.get(section_ids[i])
+            volume = row_volume.get(i)
             qty_text = _text(edited.loc[i, QTY_LABEL])
             if qty_text == "":
                 continue
@@ -456,7 +442,7 @@ def render(session):
         try:
             st.download_button(
                 "Export to Excel", exports.pre_signature_to_excel(
-                    edited, row_colors, {VOL_LABEL: _section_ranges(section_ids)}, title, subtitle),
+                    edited, row_colors, {}, title, subtitle),
                 f"{base}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 icon=":material/table_view:", key=f"psp_export_{c['id']}",
@@ -465,7 +451,7 @@ def render(session):
             st.caption("Excel export needs the openpyxl package.")
 
         for i in type_rows.index:
-            volume_value = section_volume.get(section_ids[i])
+            volume_value = row_volume.get(i)
             payload.append({
                 "CAMPAIGN_ID": type_rows.loc[i, "CAMPAIGN_ID"],
                 "CAMPAIGN_OFFER_ID": type_rows.loc[i, "CAMPAIGN_OFFER_ID"],
