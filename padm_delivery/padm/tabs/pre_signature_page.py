@@ -403,6 +403,7 @@ def render(session):
 
         final_pct = pd.Series(index=type_rows.index, dtype=object)
         final_units = pd.Series(index=type_rows.index, dtype=object)
+        parsed_qty = pd.Series(False, index=type_rows.index, dtype=bool)
         over_allocated_errors = []
         for i in type_rows.index:
             volume = section_volume.get(section_ids[i])
@@ -414,6 +415,7 @@ def render(session):
             units = None if is_percent else ui.parse_volume(qty_text)
             if pct is None and units is None:
                 continue
+            parsed_qty.loc[i] = True
             if pct is not None:
                 final_pct.loc[i] = ui.format_percent(pct)
                 if volume is not None:
@@ -453,8 +455,14 @@ def render(session):
                 "CAMPAIGN_OFFER_ID": type_rows.loc[i, "CAMPAIGN_OFFER_ID"],
                 "TOTAL_AVAILABLE_VOLUME": section_volume.get(section_ids[i]),
                 "QUANTITY_PERCENTAGE": final_pct.loc[i] if pd.notna(final_pct.loc[i]) else None,
+                # final_units is left blank when a % was entered but this section has no Volume
+                # yet to compute units from -- that's a genuinely missing value, not a parse
+                # failure, so it must stay None rather than fall back to the raw "45%" text (which
+                # would otherwise get saved into a units column). The raw-text fallback is only for
+                # input that didn't parse as a percent or a volume at all, so it isn't silently
+                # dropped.
                 "QUANTITY_UNITS": final_units.loc[i] if pd.notna(final_units.loc[i]) else
-                    (_text(edited.loc[i, QTY_LABEL]) or None),
+                    (None if parsed_qty.loc[i] else (_text(edited.loc[i, QTY_LABEL]) or None)),
                 "OWNER_APPROVER": edited.loc[i, OWNER_LABEL],
             })
 
