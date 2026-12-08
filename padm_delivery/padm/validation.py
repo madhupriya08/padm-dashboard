@@ -55,14 +55,13 @@ def input_step(definition):
 def validate_score_range(score_min, score_max, rules):
     if _is_missing(score_min) or _is_missing(score_max):
         return "Bureau Score Range min and max are required."
-    if score_min > score_max:
-        return "Score Min must be <= Score Max."
     if rules.empty:
         return "No score-range rule exists for this Bureau Score Type (DM_PADM_SCORE_RANGE_RULE_1)."
-    inside = rules[(rules["SCORE_MIN"] <= score_min) & (rules["SCORE_MAX"] >= score_max)]
-    if inside.empty:
-        lo, hi = int(rules["SCORE_MIN"].min()), int(rules["SCORE_MAX"].max())
-        return f"Range {score_min}-{score_max} is not within a valid range for this score type ({lo}-{hi})."
+    # Exact match only -- a segment's range must be one governed row, not an arbitrary span
+    # that merely fits inside one.
+    exact = rules[(rules["SCORE_MIN"] == score_min) & (rules["SCORE_MAX"] == score_max)]
+    if exact.empty:
+        return f"{score_min}-{score_max} is not one of the governed ranges for this score type (DM_PADM_SCORE_RANGE_RULE_1)."
     return None
 
 

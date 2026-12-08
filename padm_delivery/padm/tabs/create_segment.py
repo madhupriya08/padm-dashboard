@@ -6,8 +6,8 @@ from padm.formulas import TIMES_MAILED_BUCKETS
 SCOPE = "create_segment"
 DEFAULT_SOURCES = ["EXPERIAN", "TRANSUNION"]
 SOURCE_SCORE_TYPES = {
-    "EXPERIAN": ["VS3", "VS4"],
-    "TRANSUNION": ["VS3", "VS4", "LIFT"],
+    "EXPERIAN": ["VS3", "VS4", "LIFT"],
+    "TRANSUNION": ["VS3", "VS4"],
 }
 NONE = "— none —"
 
@@ -70,7 +70,7 @@ def _create_form(session, campaign, offers, allocations, dropdowns):
         return
     with st.container(border=True):
         st.markdown("**Mandatory fields** (*)")
-        c1, c2, c3, c4 = st.columns(4)
+        c1, c2, c3 = st.columns(3)
         source = c1.selectbox("Prospect Source Bureau *", sources, key="cs_source", disabled=locked)
         allowed = SOURCE_SCORE_TYPES.get(source)
         score_types = [t for t in all_score_types if t in allowed] if allowed else all_score_types
@@ -78,12 +78,18 @@ def _create_form(session, campaign, offers, allocations, dropdowns):
             st.warning(f"No active score-range rules for {source} yet in DM_PADM_SCORE_RANGE_RULE_1.")
             return
         score_type = c2.selectbox("Bureau Score Type *", score_types, key=f"cs_score_type_{source}", disabled=locked)
-        type_rules = rules[rules["SCORE_TYPE"] == score_type]
-        lo, hi = int(type_rules["SCORE_MIN"].min()), int(type_rules["SCORE_MAX"].max())
-        score_min = c3.number_input("Score Min *", min_value=0, max_value=1000, value=lo, step=1, key="cs_min", disabled=locked)
-        score_max = c4.number_input("Score Max *", min_value=0, max_value=1000, value=hi, step=1, key="cs_max", disabled=locked)
-        st.caption("Valid ranges for this score type: " + ", ".join(
-            f"{r.SCORE_RANGE_CODE} ({int(r.SCORE_MIN)}-{int(r.SCORE_MAX)})" for r in type_rules.itertuples()))
+        type_rules = rules[rules["SCORE_TYPE"] == score_type].sort_values("SCORE_MIN")
+        range_rows = list(type_rules.itertuples())
+        if not range_rows:
+            st.warning(f"No active score-range rules for {source}/{score_type} yet in DM_PADM_SCORE_RANGE_RULE_1.")
+            return
+        # Governed ranges only -- no arbitrary contained range is a valid segment boundary.
+        range_choice = c3.selectbox(
+            "Score Range *", range_rows,
+            format_func=lambda r: f"{r.SCORE_RANGE_CODE} ({int(r.SCORE_MIN)}-{int(r.SCORE_MAX)})",
+            key=f"cs_range_{source}_{score_type}", disabled=locked,
+        )
+        score_min, score_max = int(range_choice.SCORE_MIN), int(range_choice.SCORE_MAX)
         range_error = validation.validate_score_range(score_min, score_max, type_rules)
         if range_error:
             st.error(range_error)

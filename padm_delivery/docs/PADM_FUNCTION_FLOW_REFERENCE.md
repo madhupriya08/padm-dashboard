@@ -736,8 +736,9 @@ be activated).
    row, only adds ones that don't exist yet.
 2. User fills the 4 mandatory fields (Source Bureau, Score Type, Score Min, Score Max); the
    segment name is auto-generated from them (`segment_name()` in the tab file, pure Python, not a
-   repository call). `validation.validate_score_range()` checks the entered range sits inside a
-   `DM_PADM_SCORE_RANGE_RULE_1` band for that score type.
+   repository call). Score Min/Max are selected together as one exact governed range from
+   `DM_PADM_SCORE_RANGE_RULE_1` (a dropdown, not free entry); `validation.validate_score_range()`
+   re-checks that exact match server-side.
 3. **The duplicate check**: `repository.find_segment(session, score_type, score_min, score_max,
    source_name)` builds the exact same natural key (`segment.segment_key()`) and looks it up
    against `DM_PADM_SEGMENT_1 WHERE ACTIVE_FLAG = TRUE`.
