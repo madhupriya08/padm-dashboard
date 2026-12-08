@@ -102,7 +102,8 @@ def render(session):
         st.info("Nothing to show yet.")
     else:
         ui.render_signature_page(rows, key=f"sp2_table_{choice}", group_by_population=True)
-        _export_buttons(ui.signature_frame(rows, group_by_population=True), campaign, choice)
+        export_frame, _colors = ui.signature_frame(rows, group_by_population=True)
+        _export_buttons(export_frame, campaign, choice)
 
     st.divider()
     with st.expander("Actuals (after approval)"):

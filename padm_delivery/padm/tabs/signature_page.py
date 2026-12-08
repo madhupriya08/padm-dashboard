@@ -1,13 +1,15 @@
 import streamlit as st
 
-from padm import repository, ui
+from padm import exports, repository, ui
 
 SCOPE = "signature_page"
 
 
 def render(session):
     st.header("Signature Page")
-    campaign = ui.require_campaign(session)
+    campaign = ui.require_campaign(
+        session, exclude_types=("MULTIPLE_ACCOUNT",),
+        exclude_reason="Multiple Account campaigns are not shown on the Signature Page.")
     if campaign is None:
         return
     ui.show_flash(SCOPE)
@@ -43,6 +45,19 @@ def render(session):
                                    "expanded raises that height for a long offer list.")
         ui.render_signature_page(rows, key=f"sp_table_{campaign['id']}", mask_calculated=True,
                                   expanded=expanded)
+        export_frame, _colors = ui.signature_frame(rows, mask_calculated=True)
+        try:
+            st.download_button(
+                "Export to Excel", exports.to_excel(
+                    export_frame, f"PADM Signature Page -- {campaign['name']}",
+                    f"Live view · Campaign type {ui.TYPE_LABELS.get(campaign['type'], campaign['type'])} · "
+                    f"Status {campaign['status']}"),
+                f"padm_signature_page_{campaign['reporting_month']}_{campaign['type']}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                icon=":material/table_view:", key=f"sp_export_{campaign['id']}",
+            )
+        except ImportError:
+            st.caption("Excel export needs the openpyxl package.")
         with st.expander("Hidden fields (stored, not part of the sign-off sheet)"):
             hidden = ["OFFER_RESERVATION_CODE", "CAMPAIGN_YEAR", "CAMPAIGN_MONTH", "CAMPAIGN_MONTH_SEQUENCE",
                       "CAMPAIGN_TYPE", "MAIL_DATE", "ACM_SEGMENT", "POPULATION_DESCRIPTION", "TEST_PAIRINGS",

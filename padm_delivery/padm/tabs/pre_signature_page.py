@@ -231,11 +231,11 @@ def render(session):
     campaign_ids = [c["id"] for c in campaigns]
     locked = all(c["locked"] for c in campaigns)
 
-    if len(campaigns) == 2:
-        st.caption(f"{campaigns[0]['name']} ({campaigns[0]['status']}) and {campaigns[1]['name']} "
-                   f"({campaigns[1]['status']}) -- both shown together below.")
+    if len(campaigns) > 1:
+        names = ", ".join(f"{c['name']} ({c['status']})" for c in campaigns)
+        st.caption(f"{names} -- all shown together below.")
     else:
-        st.caption(f"{campaign['name']} ({campaign['status']}) -- no Main/Remail sibling campaign "
+        st.caption(f"{campaign['name']} ({campaign['status']}) -- no sibling campaign "
                    "exists for this month yet.")
     for c in campaigns:
         if c["source_change_pending"]:
@@ -355,7 +355,7 @@ def render(session):
 
     payload = []
     for c in campaigns:
-        type_label = "Main" if c["type"] == "MAIN" else "Remail"
+        type_label = ui.TYPE_LABELS.get(c["type"], c["type"])
         mask = (rows["CAMPAIGN_ID"] == c["id"]).to_numpy()
         type_rows = rows.loc[mask].reset_index(drop=True)
         type_frame = frame.loc[mask].reset_index(drop=True)

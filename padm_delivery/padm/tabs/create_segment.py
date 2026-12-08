@@ -213,7 +213,9 @@ def _campaign_segments(session, campaign, offers, allocations, dropdowns):
 
 def render(session):
     st.header("Create Segment")
-    campaign = ui.require_campaign(session)
+    campaign = ui.require_campaign(
+        session, exclude_types=("MULTIPLE_ACCOUNT",),
+        exclude_reason="Multiple Account campaigns are blocked from segment creation.")
     if campaign is None:
         return
     ui.show_flash(SCOPE)

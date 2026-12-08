@@ -368,7 +368,9 @@ def _calculated_grids(session, campaign, segment_id, version, pending):
 
 def render(session):
     st.header("Segment Viewer")
-    campaign = ui.require_campaign(session)
+    campaign = ui.require_campaign(
+        session, exclude_types=("MULTIPLE_ACCOUNT",),
+        exclude_reason="Multiple Account campaigns are not eligible here once past Pre-Signature.")
     if campaign is None:
         return
     ui.show_flash(SCOPE)

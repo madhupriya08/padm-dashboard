@@ -12,8 +12,10 @@ from padm.db import ProcedureError, clear_read_cache
 from padm.formulas import pivot_grid
 
 CAMPAIGN_KEY = "campaign_id"
-TYPE_LABELS = {"MAIN": "PRIMARY (MAIN)", "REMAIL": "REMAIL"}
-TYPE_COLOR = {"MAIN": "#2563eb", "REMAIL": "#d97706"}
+# Sourced from repository.CAMPAIGN_TYPE_LABELS rather than a second copy -- a separate dict here is
+# exactly how Multiple Account went missing from the Campaign tab's own UI (see campaign_creation.py).
+TYPE_LABELS = {**repository.CAMPAIGN_TYPE_LABELS, "MAIN": "PRIMARY (MAIN)"}
+TYPE_COLOR = {"MAIN": "#2563eb", "REMAIL": "#d97706", "MULTIPLE_ACCOUNT": "#7c3aed"}
 STATUS_ROW_COLOR = {
     "NEW": "#e2e5ea", "DRAFT": "#bfdbfe", "IN_PROGRESS": "#93c5fd",
     "PENDING_APPROVAL": "#fed7aa", "APPROVED": "#bbf7d0", "REJECTED": "#fecaca",
@@ -160,11 +162,16 @@ def header_bar(campaign):
                     "Campaign tab to pull in the latest data.", icon=":material/sync_problem:")
 
 
-def require_campaign(session, need_activation=True):
+def require_campaign(session, need_activation=True, exclude_types=None, exclude_reason=None):
     campaign = campaign_context(session)
     if campaign is None:
         st.info("Select or create a campaign on the **Campaign** tab to unlock this tab.",
                 icon=":material/lock:")
+        return None
+    if exclude_types and campaign["type"] in exclude_types:
+        header_bar(campaign)
+        st.warning(exclude_reason or f"{TYPE_LABELS.get(campaign['type'], campaign['type'])} campaigns "
+                   "are not eligible on this tab.", icon=":material/block:")
         return None
     header_bar(campaign)
     if need_activation and not campaign["activated"]:
@@ -579,18 +586,34 @@ def collapse_to_segment(rows):
     return pd.concat([collapsed, without_segment], ignore_index=True) if not without_segment.empty else collapsed
 
 
+def _signature_row_colors(rows):
+    segments = rows["ACM_SEGMENT"] if "ACM_SEGMENT" in rows.columns else pd.Series([""] * len(rows), index=rows.index)
+    descriptions = (rows["SEGMENT_DESCRIPTION"] if "SEGMENT_DESCRIPTION" in rows.columns
+                    else pd.Series([""] * len(rows), index=rows.index))
+    return [segment_color(s, d) for s, d in zip(segments, descriptions)]
+
+
 def signature_frame(rows, mask_calculated=False, group_by_population=False):
+    # Returns (frame, row_colors) -- row_colors is a list of hex colors (or None) aligned 1:1 with
+    # frame's rows, same Matrix segment-color chain used on Pre Signature Page/Segment Viewer, so a
+    # total/sub-total/group-header row is always None (no color), only data rows ever get one.
     if not group_by_population:
-        return pd.concat([signature_display(rows, mask_calculated),
+        frame = pd.concat([signature_display(rows, mask_calculated),
                            totals_display(signature_totals(rows), "GRAND TOTAL", mask_calculated)], ignore_index=True)
+        return frame, _signature_row_colors(rows) + [None]
     rows = rows.copy()
     rows["_GROUP"] = rows["POPULATION_DESCRIPTION"].fillna("UNASSIGNED").astype(str)
-    parts = []
+    parts, colors = [], []
     for group, group_rows in rows.groupby("_GROUP", sort=False):
-        parts += [totals_display({}, f"> {group}"), signature_display(group_rows, mask_calculated),
-                  totals_display(signature_totals(group_rows), f"Sub-total - {group}", mask_calculated)]
+        parts.append(totals_display({}, f"> {group}"))
+        colors.append(None)
+        parts.append(signature_display(group_rows, mask_calculated))
+        colors += _signature_row_colors(group_rows)
+        parts.append(totals_display(signature_totals(group_rows), f"Sub-total - {group}", mask_calculated))
+        colors.append(None)
     parts.append(totals_display(signature_totals(rows), "GRAND TOTAL", mask_calculated))
-    return pd.concat(parts, ignore_index=True)
+    colors.append(None)
+    return pd.concat(parts, ignore_index=True), colors
 
 
 def is_total_label(text):
@@ -599,16 +622,18 @@ def is_total_label(text):
 
 def render_signature_page(rows, key, mask_calculated=False, group_by_population=False, expanded=False):
     config = {"Segment Description": st.column_config.TextColumn("Segment Description", pinned=True)}
-    frame = signature_frame(rows, mask_calculated, group_by_population)
+    frame, colors = signature_frame(rows, mask_calculated, group_by_population)
 
-    def bold(row):
-        text = str(row["Segment Description"])
-        weight = "font-weight: bold" if text.startswith(("Sub-total", "GRAND TOTAL", ">")) else ""
-        return [weight] * len(row)
+    def style(row):
+        weight = "font-weight: bold" if is_total_label(row["Segment Description"]) else ""
+        color = colors[row.name] if row.name < len(colors) else None
+        background = f"background-color: {color}" if color else ""
+        combined = "; ".join(s for s in (weight, background) if s)
+        return [combined] * len(row)
 
     # A practical default height with internal scrolling (st.dataframe already supports resizable,
     # sortable, filterable columns natively -- no JS of any kind involved), raised by the caller's
     # Expand/Collapse toggle for a long campaign without ever rendering an unbounded number of rows.
     height = min(74 + 36 * len(frame), 900 if expanded else 420)
-    st.dataframe(frame.style.apply(bold, axis=1), hide_index=True, column_config=config, key=key,
+    st.dataframe(frame.style.apply(style, axis=1), hide_index=True, column_config=config, key=key,
                  use_container_width=True, height=height)
