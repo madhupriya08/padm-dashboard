@@ -5,7 +5,10 @@ import streamlit as st
 from padm import repository, ui
 
 SCOPE = "campaign_creation"
-TYPE_LABELS = {"MAIN": "Main", "REMAIL": "Remail"}
+# Reuse the repository layer's own type/label source rather than a second copy here -- a separate
+# dict in this file is exactly how Multiple Account got left out of the UI after it was added to
+# campaign.py (CAMPAIGN_TYPES/CAMPAIGN_TYPE_LABELS) and the ACM-source views.
+TYPE_LABELS = repository.CAMPAIGN_TYPE_LABELS
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
           "October", "November", "December"]
 # DEMO ONLY -- lets Reprocess be demonstrated live even when the real ACM source has no newer
@@ -39,8 +42,8 @@ def _discover_section(session):
     st.caption("Pick a month, Search to see what ACM has for it, then Create below to add it as a "
                "campaign here. Mandatory ACM filters: program code not starting with W, reservation "
                "code ≤ 6 characters, channel = Mail, offer status = Active or Working (not Removed). "
-               "Month/year come from CAMPAIGN_GROUP_MAIL_DATE. Main and Remail for the chosen month "
-               "are searched and created together.")
+               "Month/year come from CAMPAIGN_GROUP_MAIL_DATE. Main, Remail, and Multiple Account for "
+               "the chosen month are searched and created together.")
     reporting_month = _picker()
 
     if st.button("Search", icon=":material/search:", key="cc_discover"):
@@ -51,7 +54,7 @@ def _discover_section(session):
         return
 
     existing, candidates, offers_by_type = {}, {}, {}
-    for campaign_type in ("MAIN", "REMAIL"):
+    for campaign_type in repository.CAMPAIGN_TYPES:
         existing_id, existing_status = repository.existing_campaign_for_month(session, reporting_month, campaign_type)
         if existing_id is not None:
             existing[campaign_type] = existing_status
@@ -63,7 +66,7 @@ def _discover_section(session):
         st.info(f"{TYPE_LABELS[campaign_type]} campaign for this month already exists with status "
                 f"{status}. Select it below to continue.")
 
-    to_create = [t for t in ("MAIN", "REMAIL") if t not in existing]
+    to_create = [t for t in repository.CAMPAIGN_TYPES if t not in existing]
     if not to_create:
         return
 
@@ -84,8 +87,8 @@ def _discover_section(session):
         "Custom campaign name (optional)", key="cc_custom_name",
         placeholder=f"Leave blank for the auto-generated name, e.g. \"{MONTHS[reporting_month.month - 1]} "
                     f"{reporting_month.year} Main Campaign\"",
-        help="If both Main and Remail are created together, \" - Main\"/\" - Remail\" is appended "
-             "to tell them apart.")
+        help="If more than one campaign type is created together, \" - <Type>\" is appended to "
+             "each name to tell them apart.")
 
     def _create():
         created = []
@@ -98,9 +101,10 @@ def _discover_section(session):
             if campaign_id is not None:
                 created.append((campaign_type, campaign_id))
         if custom_name.strip():
-            suffix = {"MAIN": " - Main", "REMAIL": " - Remail"} if len(created) > 1 else {"MAIN": "", "REMAIL": ""}
+            multi = len(created) > 1
             for campaign_type, campaign_id in created:
-                repository.rename_campaign(session, campaign_id, custom_name.strip() + suffix[campaign_type],
+                suffix = f" - {TYPE_LABELS[campaign_type]}" if multi else ""
+                repository.rename_campaign(session, campaign_id, custom_name.strip() + suffix,
                                             "Custom name set at creation")
         return created
 
@@ -111,8 +115,8 @@ def _discover_section(session):
             if ui.require_reason(reason):
                 ui.run_action(
                     SCOPE, _create,
-                    lambda result: ("Created " + " and ".join(TYPE_LABELS[t] for t, _ in result) + ".")
-                        if result else "Nothing to create -- both already exist for this month.",
+                    lambda result: ("Created " + ", ".join(TYPE_LABELS[t] for t, _ in result) + ".")
+                        if result else "Nothing to create -- all already exist for this month.",
                     on_success=lambda result: st.session_state.update({ui.CAMPAIGN_KEY: result[0][1]}) if result else None,
                 )
 
@@ -159,7 +163,8 @@ def _campaign_list(session):
     f1, f2, f3 = st.columns(3)
     year_filter = f1.selectbox("Filter by year", ["All"] + years, key=f"cc_list_year_{gen}")
     month_filter = f2.selectbox("Filter by month", ["All"] + MONTHS, key=f"cc_list_month_{gen}")
-    type_filter = f3.selectbox("Filter by campaign type", ["All", "Main", "Remail"], key=f"cc_list_type_{gen}")
+    type_filter = f3.selectbox("Filter by campaign type", ["All"] + list(TYPE_LABELS.values()),
+                                key=f"cc_list_type_{gen}")
     f4, f5, f6 = st.columns(3)
     status_filter = f4.selectbox("Filter by status", ["All"] + list(statuses), key=f"cc_list_status_{gen}")
     source_filter = f5.selectbox("Filter by source-change status", ["All"] + source_labels, key=f"cc_list_source_{gen}")
@@ -187,7 +192,10 @@ def _campaign_list(session):
     if month_filter != "All":
         filtered = filtered[filtered["REPORTING_MONTH"].apply(lambda d: MONTHS[d.month - 1]) == month_filter]
     if type_filter != "All":
-        filtered = filtered[filtered["CAMPAIGN_TYPE"] == type_filter.upper()]
+        # Not a bare .upper() -- "Multiple Account".upper() is "MULTIPLE ACCOUNT" (a space), while
+        # the stored CAMPAIGN_TYPE value is "MULTIPLE_ACCOUNT" (an underscore).
+        type_by_label = {v: k for k, v in TYPE_LABELS.items()}
+        filtered = filtered[filtered["CAMPAIGN_TYPE"] == type_by_label[type_filter]]
     if status_filter != "All":
         filtered = filtered[filtered["STATUS"] == status_filter]
     if source_filter != "All":
