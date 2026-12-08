@@ -4,6 +4,9 @@ from padm.db import ACM, SCHEMA, ProcedureError, df, exec_sql, rows_affected, tr
 
 from ._shared import _change_event
 
+CAMPAIGN_TYPES = ("MAIN", "REMAIL", "MULTIPLE_ACCOUNT")
+CAMPAIGN_TYPE_LABELS = {"MAIN": "Main", "REMAIL": "Remail", "MULTIPLE_ACCOUNT": "Multiple Account"}
+
 
 def campaign_status(session, campaign_id):
     rows = session.sql(f"SELECT STATUS FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
@@ -86,7 +89,8 @@ def candidate_offers(session, reporting_month, campaign_type):
         LEFT JOIN {SCHEMA}.VW_PADM_CAMPAIGN_OFFER_CURRENT AS O
                ON O.CAMPAIGN_ID = C.CAMPAIGN_ID AND O.OFFER_RESERVATION_CODE = S.OFFER_RESERVATION_CODE
         WHERE DATE_TRUNC('MONTH', S.SOURCE_MAIL_DATE)::DATE = %(m)s
-          AND ((%(t)s = 'MAIN' AND UPPER(TRIM(S.SOURCE_CAMPAIGN_GROUP_CODE)) = 'PADM')
+          AND ((%(t)s = 'MULTIPLE_ACCOUNT' AND UPPER(TRIM(S.SOURCE_CAMPAIGN_TYPE_NAME)) = 'MULTIPLE ACCOUNT')
+            OR (%(t)s = 'MAIN' AND UPPER(TRIM(S.SOURCE_CAMPAIGN_GROUP_CODE)) = 'PADM')
             OR (%(t)s = 'REMAIL' AND UPPER(TRIM(S.SOURCE_CAMPAIGN_GROUP_CODE)) IN ('MAP', 'PAREMAIL')))
         ORDER BY S.OFFER_RESERVATION_CODE
         """,
@@ -162,8 +166,8 @@ def existing_campaign_for_month(session, reporting_month, campaign_type):
 
 def create_manual_campaign(session, reporting_month, campaign_type):
     month_name = reporting_month.strftime("%B")
-    type_label = "Main" if campaign_type == "MAIN" else "Remail"
-    sequence = (reporting_month.month - 1) * 2 + (1 if campaign_type == "MAIN" else 2)
+    type_label = CAMPAIGN_TYPE_LABELS.get(campaign_type, campaign_type)
+    sequence = (reporting_month.month - 1) * 2 + {"MAIN": 1, "REMAIL": 2}.get(campaign_type, 3)
     display_name = f"{month_name} {reporting_month.year} {type_label} Campaign"
     exec_sql(
         session,
@@ -210,7 +214,9 @@ class _ActivationValidationFailed(Exception):
 
 
 def _acm_type_filter(column="SOURCE_CAMPAIGN_GROUP_CODE"):
-    return (f"((%(type)s = 'MAIN' AND UPPER(TRIM({column})) = 'PADM')"
+    type_name_column = column.replace("SOURCE_CAMPAIGN_GROUP_CODE", "SOURCE_CAMPAIGN_TYPE_NAME")
+    return (f"((%(type)s = 'MULTIPLE_ACCOUNT' AND UPPER(TRIM({type_name_column})) = 'MULTIPLE ACCOUNT')"
+            f" OR (%(type)s = 'MAIN' AND UPPER(TRIM({column})) = 'PADM')"
             f" OR (%(type)s = 'REMAIL' AND UPPER(TRIM({column})) IN ('MAP', 'PAREMAIL')))")
 
 
@@ -342,10 +348,11 @@ def activate_campaign(session, campaign_id, reason):
             COALESCE(TO_VARCHAR(MAX(SOURCE_MAIL_DATE)), ''), 256)
         FROM {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE
         WHERE DATE_TRUNC('MONTH', SOURCE_MAIL_DATE)::DATE = ?
-          AND ((? = 'MAIN' AND UPPER(TRIM(SOURCE_CAMPAIGN_GROUP_CODE)) = 'PADM')
+          AND ((? = 'MULTIPLE_ACCOUNT' AND UPPER(TRIM(SOURCE_CAMPAIGN_TYPE_NAME)) = 'MULTIPLE ACCOUNT')
+            OR (? = 'MAIN' AND UPPER(TRIM(SOURCE_CAMPAIGN_GROUP_CODE)) = 'PADM')
             OR (? = 'REMAIL' AND UPPER(TRIM(SOURCE_CAMPAIGN_GROUP_CODE)) IN ('MAP', 'PAREMAIL')))
         """,
-        params=[reporting_month, campaign_type, reporting_month, campaign_type, campaign_type],
+        params=[reporting_month, campaign_type, reporting_month, campaign_type, campaign_type, campaign_type],
     ).collect()
     eligible_count, source_hash = eligible[0][0], eligible[0][1]
     # SHA2(...) above always returns a non-null hash even when COUNT(*) = 0 (every piece going into
@@ -489,10 +496,11 @@ def reprocess_campaign(session, campaign_id, reason):
             COALESCE(TO_VARCHAR(MAX(SOURCE_MAIL_DATE)), ''), 256)
         FROM {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE
         WHERE DATE_TRUNC('MONTH', SOURCE_MAIL_DATE)::DATE = ?
-          AND ((? = 'MAIN' AND UPPER(TRIM(SOURCE_CAMPAIGN_GROUP_CODE)) = 'PADM')
+          AND ((? = 'MULTIPLE_ACCOUNT' AND UPPER(TRIM(SOURCE_CAMPAIGN_TYPE_NAME)) = 'MULTIPLE ACCOUNT')
+            OR (? = 'MAIN' AND UPPER(TRIM(SOURCE_CAMPAIGN_GROUP_CODE)) = 'PADM')
             OR (? = 'REMAIL' AND UPPER(TRIM(SOURCE_CAMPAIGN_GROUP_CODE)) IN ('MAP', 'PAREMAIL')))
         """,
-        params=[reporting_month, campaign_type, reporting_month, campaign_type, campaign_type],
+        params=[reporting_month, campaign_type, reporting_month, campaign_type, campaign_type, campaign_type],
     ).collect()
     eligible_count, source_hash = eligible[0][0], eligible[0][1]
     if eligible_count == 0:
@@ -705,7 +713,11 @@ _ACM_MANDATORY_FILTER = """
 """
 _ACM_LATEST_SOURCE = f"""
     SELECT DATE_TRUNC('MONTH', O.CAMPAIGN_GROUP_MAIL_DATE)::DATE AS REPORTING_MONTH,
-           CASE WHEN UPPER(TRIM(O.CAMPAIGN_GROUP_CODE)) = 'PADM' THEN 'MAIN' ELSE 'REMAIL' END AS CAMPAIGN_TYPE,
+           CASE
+               WHEN UPPER(TRIM(O.CAMPAIGN_TYPE_NAME)) = 'MULTIPLE ACCOUNT' THEN 'MULTIPLE_ACCOUNT'
+               WHEN UPPER(TRIM(O.CAMPAIGN_GROUP_CODE)) = 'PADM' THEN 'MAIN'
+               ELSE 'REMAIL'
+           END AS CAMPAIGN_TYPE,
            MAX(O.LAST_MODIFIED_DATE) AS LATEST_MODIFIED
     FROM CSTONE_BIZ.REFERENCE.T_ACM_CAMPAIGN_OFFERS AS O
     WHERE {_ACM_MANDATORY_FILTER}
@@ -1005,7 +1017,7 @@ def campaigns_for_month(session, reporting_month):
                SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE, SOURCE_CHANGE_PENDING_FLAG,
                CURRENT_WORKING_VERSION_NUMBER, ROW_VERSION
         FROM {SCHEMA}.VW_PADM_CAMPAIGN_CURRENT WHERE REPORTING_MONTH = %(m)s
-        ORDER BY CASE CAMPAIGN_TYPE WHEN 'MAIN' THEN 0 ELSE 1 END
+        ORDER BY CASE CAMPAIGN_TYPE WHEN 'MAIN' THEN 0 WHEN 'REMAIL' THEN 1 ELSE 2 END
         """,
         {"m": reporting_month},
     )
