@@ -229,11 +229,12 @@ def render(session):
     campaigns = [_campaign_dict(found.iloc[i]) for i in range(len(found))]
     campaign = campaigns[0]
     campaign_ids = [c["id"] for c in campaigns]
+    campaigns_by_id = {c["id"]: c for c in campaigns}
     locked = all(c["locked"] for c in campaigns)
 
     if len(campaigns) > 1:
         names = ", ".join(f"{c['name']} ({c['status']})" for c in campaigns)
-        st.caption(f"{names} -- all shown together below.")
+        st.caption(f"{names} -- one combined table below.")
     else:
         st.caption(f"{campaign['name']} ({campaign['status']}) -- no sibling campaign "
                    "exists for this month yet.")
@@ -337,6 +338,11 @@ def render(session):
     frame = pd.DataFrame(index=rows.index)
     for source, label in ui.MATRIX_COLUMNS:
         frame[label] = _matrix_source(source)
+    # One combined table across every campaign type for this month -- a Campaign Type column
+    # keeps each row identifiable now that Main/Remail/Multiple Account are no longer split into
+    # separate per-type tables.
+    frame["Campaign Type"] = [ui.TYPE_LABELS.get(campaigns_by_id[cid]["type"], campaigns_by_id[cid]["type"])
+                               for cid in rows["CAMPAIGN_ID"]]
     # TOTAL_AVAILABLE_VOLUME is stored as text (see payload below), same as the Quantity columns --
     # parse before formatting so this still works whether the saved value is the new comma-free
     # numeric string, an older row saved back when the column was NUMBER, or carried-forward text.
@@ -346,135 +352,120 @@ def render(session):
     frame[OWNER_LABEL] = saved["OWNER_APPROVER"].map(_text)
 
     st.subheader("Offers")
-    reason = ui.reason_input(f"psp_reason_{campaign['id']}", disabled=locked)
+    reason = ui.reason_input(f"psp_reason_{reporting_month}", disabled=locked)
     tooltips = {
         VOL_LABEL: "Entered per offer (per row). K/MM shorthand accepted (160k, 2.7mm, 165,000).",
         QTY_LABEL: "A value ending in % for a percentage of this row's Volume (e.g. 45%), or a "
         "plain number/K/MM for a flat amount (e.g. 160k).",
     }
 
-    payload = []
-    for c in campaigns:
-        type_label = ui.TYPE_LABELS.get(c["type"], c["type"])
-        mask = (rows["CAMPAIGN_ID"] == c["id"]).to_numpy()
-        type_rows = rows.loc[mask].reset_index(drop=True)
-        type_frame = frame.loc[mask].reset_index(drop=True)
+    segments = rows.get("ACM_SEGMENT", pd.Series([""] * len(rows), index=rows.index))
+    descriptions = rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(rows), index=rows.index))
+    row_colors = [ui.segment_color(s, d) for s, d in zip(segments, descriptions)]
 
-        st.markdown(ui.type_section_header(c["type"], f"{type_label} -- {c['name']} ({c['status']})"),
-                    unsafe_allow_html=True)
-        if type_rows.empty:
-            st.caption("No offers.")
+    # Cells whose value was actually saved for this campaign (not just carried forward from a
+    # prior month) render in red, so a reviewer can see at a glance what's confirmed here vs.
+    # still a suggested default.
+    red_cells = set()
+    for i in rows.index:
+        if rows.loc[i, "_SAVED_VOL"]:
+            red_cells.add((i, VOL_LABEL))
+        if rows.loc[i, "_SAVED_QTY"]:
+            red_cells.add((i, QTY_LABEL))
+        if rows.loc[i, "_SAVED_OWNER"]:
+            red_cells.add((i, OWNER_LABEL))
+
+    expanded = st.toggle("Expand table", key=f"psp_expanded_{reporting_month}",
+                          help="Standard view uses a fixed height with internal scrolling; "
+                               "expanded raises that height for a long offer list.")
+    edited = _colored_editable_table(
+        frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
+        tooltips=tooltips, height=min(74 + 32 * len(frame), 900 if expanded else 420),
+        key=f"psp_editor_{reporting_month}", white_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
+        red_cells=red_cells,
+    )
+
+    # ui.num() only parses a plain number -- it can't read the "1M"/"160k"-style shorthand
+    # this field's own tooltip says is accepted, so anything typed that way silently became
+    # None here and saved as blank. ui.parse_volume() is the shorthand-aware parser already
+    # used for Quantity below; Volume needs the same one. Per-row now, not per-section.
+    row_volume = {i: ui.parse_volume(edited.loc[i, VOL_LABEL]) for i in rows.index}
+
+    final_pct = pd.Series(index=rows.index, dtype=object)
+    final_units = pd.Series(index=rows.index, dtype=object)
+    parsed_qty = pd.Series(False, index=rows.index, dtype=bool)
+    over_allocated_errors = []
+    for i in rows.index:
+        volume = row_volume.get(i)
+        qty_text = _text(edited.loc[i, QTY_LABEL])
+        if qty_text == "":
             continue
+        is_percent = "%" in qty_text
+        pct = ui.parse_percent(qty_text) if is_percent else None
+        units = None if is_percent else ui.parse_volume(qty_text)
+        if pct is None and units is None:
+            continue
+        parsed_qty.loc[i] = True
+        if pct is not None:
+            final_pct.loc[i] = ui.format_percent(pct)
+            if volume is not None:
+                row_units = volume * pct / 100
+                final_units.loc[i] = ui.format_volume(row_units)
+        else:
+            final_units.loc[i] = ui.format_volume(units)
+            if volume:
+                final_pct.loc[i] = ui.format_percent(units / volume * 100)
+        row_units = ui.parse_volume(final_units.loc[i]) if pd.notna(final_units.loc[i]) else None
+        if volume is not None and row_units is not None and row_units - volume > OVER_ALLOCATED_TOLERANCE:
+            code = rows.loc[i, "OFFER_RESERVATION_CODE"] if "OFFER_RESERVATION_CODE" in rows.columns else i
+            over_units = ui.format_volume(row_units - volume)
+            over_allocated_errors.append(
+                f"**{code}**: Quantity exceeds this row's Volume by {over_units} units.")
 
-        segments = type_rows.get("ACM_SEGMENT", pd.Series([""] * len(type_rows), index=type_rows.index))
-        descriptions = type_rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(type_rows), index=type_rows.index))
-        row_colors = [ui.segment_color(s, d) for s, d in zip(segments, descriptions)]
+    if over_allocated_errors:
+        st.error("\n\n".join(over_allocated_errors))
 
-        # Volume is entered per offer (per row) -- every row's cell is independently editable and
-        # saved as typed, not shared across a color-coded section.
-        type_frame = type_frame.copy()
-
-        # Cells whose value was actually saved for this campaign (not just carried forward from a
-        # prior month) render in red, so a reviewer can see at a glance what's confirmed here vs.
-        # still a suggested default.
-        red_cells = set()
-        for i in type_rows.index:
-            if type_rows.loc[i, "_SAVED_VOL"]:
-                red_cells.add((i, VOL_LABEL))
-            if type_rows.loc[i, "_SAVED_QTY"]:
-                red_cells.add((i, QTY_LABEL))
-            if type_rows.loc[i, "_SAVED_OWNER"]:
-                red_cells.add((i, OWNER_LABEL))
-
-        expanded = st.toggle("Expand table", key=f"psp_expanded_{c['id']}",
-                              help="Standard view uses a fixed height with internal scrolling; "
-                                   "expanded raises that height for a long offer list.")
-        edited = _colored_editable_table(
-            type_frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
-            tooltips=tooltips, height=min(74 + 32 * len(type_frame), 900 if expanded else 420),
-            key=f"psp_editor_{c['id']}", white_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
-            red_cells=red_cells,
+    title = f"PADM Pre Signature Page -- {MONTHS[reporting_month.month - 1]} {reporting_month.year}"
+    subtitle = (", ".join(f"{ui.TYPE_LABELS.get(c['type'], c['type'])} ({c['name']})" for c in campaigns)
+                + " -- as currently shown (includes any unsaved edits).")
+    base = f"padm_pre_signature_page_{reporting_month}"
+    try:
+        st.download_button(
+            "Export to Excel", exports.pre_signature_to_excel(
+                edited, row_colors, {}, title, subtitle),
+            f"{base}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            icon=":material/table_view:", key=f"psp_export_{reporting_month}",
         )
+    except ImportError:
+        st.caption("Excel export needs the openpyxl package.")
 
-        # ui.num() only parses a plain number -- it can't read the "1M"/"160k"-style shorthand
-        # this field's own tooltip says is accepted, so anything typed that way silently became
-        # None here and saved as blank. ui.parse_volume() is the shorthand-aware parser already
-        # used for Quantity below; Volume needs the same one. Per-row now, not per-section.
-        row_volume = {i: ui.parse_volume(edited.loc[i, VOL_LABEL]) for i in type_rows.index}
-
-        final_pct = pd.Series(index=type_rows.index, dtype=object)
-        final_units = pd.Series(index=type_rows.index, dtype=object)
-        parsed_qty = pd.Series(False, index=type_rows.index, dtype=bool)
-        over_allocated_errors = []
-        for i in type_rows.index:
-            volume = row_volume.get(i)
-            qty_text = _text(edited.loc[i, QTY_LABEL])
-            if qty_text == "":
-                continue
-            is_percent = "%" in qty_text
-            pct = ui.parse_percent(qty_text) if is_percent else None
-            units = None if is_percent else ui.parse_volume(qty_text)
-            if pct is None and units is None:
-                continue
-            parsed_qty.loc[i] = True
-            if pct is not None:
-                final_pct.loc[i] = ui.format_percent(pct)
-                if volume is not None:
-                    row_units = volume * pct / 100
-                    final_units.loc[i] = ui.format_volume(row_units)
-            else:
-                final_units.loc[i] = ui.format_volume(units)
-                if volume:
-                    final_pct.loc[i] = ui.format_percent(units / volume * 100)
-            row_units = ui.parse_volume(final_units.loc[i]) if pd.notna(final_units.loc[i]) else None
-            if volume is not None and row_units is not None and row_units - volume > OVER_ALLOCATED_TOLERANCE:
-                code = type_rows.loc[i, "OFFER_RESERVATION_CODE"] if "OFFER_RESERVATION_CODE" in type_rows.columns else i
-                over_units = ui.format_volume(row_units - volume)
-                over_allocated_errors.append(
-                    f"**{code}**: Quantity exceeds this row's Volume by {over_units} units.")
-
-        if over_allocated_errors:
-            st.error("\n\n".join(over_allocated_errors))
-
-        title = f"PADM Pre Signature Page -- {c['name']}"
-        subtitle = f"{type_label}, as currently shown (includes any unsaved edits)."
-        base = f"padm_pre_signature_page_{c['reporting_month']}_{c['type']}"
-        try:
-            st.download_button(
-                "Export to Excel", exports.pre_signature_to_excel(
-                    edited, row_colors, {}, title, subtitle),
-                f"{base}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                icon=":material/table_view:", key=f"psp_export_{c['id']}",
-            )
-        except ImportError:
-            st.caption("Excel export needs the openpyxl package.")
-
-        for i in type_rows.index:
-            volume_value = row_volume.get(i)
-            payload.append({
-                "CAMPAIGN_ID": type_rows.loc[i, "CAMPAIGN_ID"],
-                "CAMPAIGN_OFFER_ID": type_rows.loc[i, "CAMPAIGN_OFFER_ID"],
-                # Plain digits, no thousands separator -- Snowflake can implicitly cast "1000000"
-                # into a NUMBER column (so this still works before the SQL migration below is run),
-                # but NOT "1,000,000" (that cast fails and rolls back the whole save, every field,
-                # not just Volume -- confirmed as the cause of saves that used to work breaking).
-                # A plain digit string is just as valid once the column is VARCHAR, too.
-                "TOTAL_AVAILABLE_VOLUME": f"{volume_value:.0f}" if volume_value is not None else None,
-                "QUANTITY_PERCENTAGE": final_pct.loc[i] if pd.notna(final_pct.loc[i]) else None,
-                # final_units is left blank when a % was entered but this section has no Volume
-                # yet to compute units from -- that's a genuinely missing value, not a parse
-                # failure, so it must stay None rather than fall back to the raw "45%" text (which
-                # would otherwise get saved into a units column). The raw-text fallback is only for
-                # input that didn't parse as a percent or a volume at all, so it isn't silently
-                # dropped.
-                "QUANTITY_UNITS": final_units.loc[i] if pd.notna(final_units.loc[i]) else
-                    (None if parsed_qty.loc[i] else (_text(edited.loc[i, QTY_LABEL]) or None)),
-                "OWNER_APPROVER": edited.loc[i, OWNER_LABEL],
-            })
+    payload = []
+    for i in rows.index:
+        volume_value = row_volume.get(i)
+        payload.append({
+            "CAMPAIGN_ID": rows.loc[i, "CAMPAIGN_ID"],
+            "CAMPAIGN_OFFER_ID": rows.loc[i, "CAMPAIGN_OFFER_ID"],
+            # Plain digits, no thousands separator -- Snowflake can implicitly cast "1000000"
+            # into a NUMBER column (so this still works before the SQL migration below is run),
+            # but NOT "1,000,000" (that cast fails and rolls back the whole save, every field,
+            # not just Volume -- confirmed as the cause of saves that used to work breaking).
+            # A plain digit string is just as valid once the column is VARCHAR, too.
+            "TOTAL_AVAILABLE_VOLUME": f"{volume_value:.0f}" if volume_value is not None else None,
+            "QUANTITY_PERCENTAGE": final_pct.loc[i] if pd.notna(final_pct.loc[i]) else None,
+            # final_units is left blank when a % was entered but this section has no Volume
+            # yet to compute units from -- that's a genuinely missing value, not a parse
+            # failure, so it must stay None rather than fall back to the raw "45%" text (which
+            # would otherwise get saved into a units column). The raw-text fallback is only for
+            # input that didn't parse as a percent or a volume at all, so it isn't silently
+            # dropped.
+            "QUANTITY_UNITS": final_units.loc[i] if pd.notna(final_units.loc[i]) else
+                (None if parsed_qty.loc[i] else (_text(edited.loc[i, QTY_LABEL]) or None)),
+            "OWNER_APPROVER": edited.loc[i, OWNER_LABEL],
+        })
 
     if st.button("Save tracking fields", type="primary", icon=":material/save:",
-                  disabled=locked, key=f"psp_save_{campaign['id']}"):
+                  disabled=locked, key=f"psp_save_{reporting_month}"):
         if ui.require_reason(reason):
             ui.run_action(SCOPE, lambda: repository.save_pre_signature_detail(
                 session, payload, reason.strip()))

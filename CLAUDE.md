@@ -63,11 +63,13 @@ allocation → assumptions → calculation → sign-off, with every write versio
    `OFFER_RESERVATION_CODE` (not `CAMPAIGN_OFFER_ID`, which isn't stable across snapshots), and
    resets STATUS to DRAFT. This is the answer to "can an approved campaign ever be reopened" — yes.
 2. **Pre Signature Page**. Independent month/year picker (defaults to the active campaign's
-   month). Main and Remail show as **two separate, color-coded tables** (not one combined table —
-   that changed this session), each with 3 editable fields (Volume, Quantity, Owner/Approver;
-   Quantity is one combined box, `%` suffix vs. plain number/K/MM). Carries forward from the prior
-   month's matching offer until saved. Shows the ACM-change warning + pointer to Reprocess, a
-   "last saved by/at" line, and a change-audit expander (saves + automatic ACM-refresh events).
+   month). Main, Remail, and Multiple Account (whichever exist for the month) show as **one
+   combined table** — reversed again this session, per the user's own spec workbook, from the
+   previous two-separate-tables design; a Campaign Type column identifies each row now that
+   they're no longer visually split. 3 editable fields (Volume, Quantity, Owner/Approver; Quantity
+   is one combined box, `%` suffix vs. plain number/K/MM). Carries forward from the prior month's
+   matching offer until saved. Shows the ACM-change warning + pointer to Reprocess, a "last saved
+   by/at" line, and a change-audit expander (saves + automatic ACM-refresh events).
 3. **Signature Page**. Live, read-only view in the Matrix Creation Tool's column order — **except
    CPP**, which is a manual input entered directly on this page per segment (the sign-off
    proposal's own words: "CPP: Manual input in signature page"), saved via
