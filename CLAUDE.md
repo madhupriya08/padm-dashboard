@@ -158,13 +158,19 @@ docs/                     PADM_ARCHITECTURE_REFERENCE.md, SOURCE_OF_TRUTH_REQUIR
   Score Type, Score Min, Score Max) to include a free-form field, and make every segment field
   mandatory except Annual Fee. Confirmed future scope, explicitly not urgent.
 - **Underwriting Flag automation** — **reverses the earlier "manual process, don't automate"
-  decision**: the user has now explicitly asked for it (2026-12-08). Direction: replace the
-  straight ACM passthrough (`O.UNDERWRITING_FLAG` in `sql/views_campaign_offer_and_acm_source.sql`
-  and `sql/views_signature_page.sql`) with a lookup against `DM_PADM_UNDERWRITING_FLAG_RULE`
-  (~800 rows: Program Prefix + Segment Name + Vantage Range + CRS Post-Screen → Flag letter).
-  **Blocked**: needs the actual rule data from the user as an export/unload or pasted text, not
-  transcribed from a screenshot (exact alphanumeric codes are too easy to misread by OCR) — don't
-  build the lookup against guessed data.
+  decision**: the user has now explicitly asked for it (2026-12-08). Lookup grain (from the user's
+  own design notes): `PROGRAM_PREFIX` (`LEFT(PROGRAM_CODE, 4)`) + `SEGMENT_NAME` (normalized ACM
+  segment) + `VANTAGE_RANGE` (banded from `CREDIT_BUREAU_SCORE`) + `CRS_POST_SCREEN`
+  (`RIGHT(CRS_SCORE, 4)`). Decision logic: program prefix absent from the key → blank; offer
+  description contains "5000" → flag `A` (checked ahead of/instead of the full match); full 4-key
+  match → the governed flag; no full match → blank; Multiple Account → always `N/A`. One governed
+  lookup feeds all three surfaces (Pre-Signature UF, Signature Page UF, Excel export UF) — not
+  separate logic per page. Replaces the straight ACM passthrough (`O.UNDERWRITING_FLAG` in
+  `sql/views_campaign_offer_and_acm_source.sql` and `sql/views_signature_page.sql`).
+  **Blocked**: still needs (1) the `VANTAGE_RANGE` banding rule (what score bands) and (2) the
+  ~800 rows of `PROGRAM_PREFIX + SEGMENT_NAME + VANTAGE_RANGE + CRS_POST_SCREEN → FLAG` data, as a
+  real export/unload or pasted text, not transcribed from a screenshot (exact alphanumeric codes
+  are too easy to misread by OCR) — don't build the lookup against guessed data.
 - Two proposal details were cut off in the original scanned document and are still unconfirmed:
   the "Group offers based on" grouping key (Create Campaign), and the full "Manual inserts" list
   (only "CPP" was visible before the scan ran out).
