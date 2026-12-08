@@ -713,10 +713,16 @@ _ACM_MANDATORY_FILTER = """
 """
 _ACM_LATEST_SOURCE = f"""
     SELECT DATE_TRUNC('MONTH', O.CAMPAIGN_GROUP_MAIL_DATE)::DATE AS REPORTING_MONTH,
+           -- Matches VW_PADM_ACM_CAMPAIGN_CANDIDATE's live CASE exactly, ELSE NULL included --
+           -- _ACM_MANDATORY_FILTER already restricts CAMPAIGN_GROUP_CODE to PADM/MAP/PAREMAIL,
+           -- so ELSE never fires today, but a silent 'REMAIL' default would misclassify anything
+           -- that filter is ever loosened to admit.
            CASE
                WHEN UPPER(TRIM(O.CAMPAIGN_TYPE_NAME)) = 'MULTIPLE ACCOUNT' THEN 'MULTIPLE_ACCOUNT'
                WHEN UPPER(TRIM(O.CAMPAIGN_GROUP_CODE)) = 'PADM' THEN 'MAIN'
-               ELSE 'REMAIL'
+               WHEN UPPER(TRIM(O.CAMPAIGN_GROUP_CODE)) IN ('MAP', 'PAREMAIL')
+                    AND COALESCE(UPPER(TRIM(O.CAMPAIGN_TYPE_NAME)), '') <> 'MULTIPLE ACCOUNT' THEN 'REMAIL'
+               ELSE NULL
            END AS CAMPAIGN_TYPE,
            MAX(O.LAST_MODIFIED_DATE) AS LATEST_MODIFIED
     FROM CSTONE_BIZ.REFERENCE.T_ACM_CAMPAIGN_OFFERS AS O

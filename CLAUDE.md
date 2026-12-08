@@ -79,7 +79,11 @@ allocation → assumptions → calculation → sign-off, with every write versio
    **Unit Cost is the only campaign-level assumption** — confirmed and built this session. CPP,
    NBR, Unwind Rate are segment-level only (`DM_PADM_ASSUMPTION_DEFINITION.CAMPAIGN_COLUMN` is
    `NULL` for those three). A CDE Upload section exists on this tab as an explicit **in-progress
-   placeholder** — see Future Scope.
+   placeholder** (`campaign_assumptions.py`'s `_cde_upload_section()`, confirmed unchanged this
+   session) — see Future Scope. This is a *different* feature from the single-segment CDE
+   upload/selection-percentage grid on the **Segment Viewer** tab (item 7 below,
+   `repository/cde_selection.py`) — that one is fully built and confirmed this session to match the
+   user's live Snowsight copy byte-for-byte; don't confuse the two.
 6. **Population Description** — built, unchanged this session; deferred for further work (see
    Future Scope) but currently functional as originally specified.
 7. **Segment Viewer** — built, unchanged this session; this is where segment-level CPP/NBR/Unwind
@@ -153,8 +157,14 @@ docs/                     PADM_ARCHITECTURE_REFERENCE.md, SOURCE_OF_TRUTH_REQUIR
 - **Segment identity redesign** — widen the natural key beyond today's 4 fields (Source Bureau,
   Score Type, Score Min, Score Max) to include a free-form field, and make every segment field
   mandatory except Annual Fee. Confirmed future scope, explicitly not urgent.
-- **Underwriting Flag** — confirmed as an accepted **manual process per campaign**, not something
-  to automate. Don't build a lookup for this unless explicitly asked again.
+- **Underwriting Flag automation** — **reverses the earlier "manual process, don't automate"
+  decision**: the user has now explicitly asked for it (2026-12-08). Direction: replace the
+  straight ACM passthrough (`O.UNDERWRITING_FLAG` in `sql/views_campaign_offer_and_acm_source.sql`
+  and `sql/views_signature_page.sql`) with a lookup against `DM_PADM_UNDERWRITING_FLAG_RULE`
+  (~800 rows: Program Prefix + Segment Name + Vantage Range + CRS Post-Screen → Flag letter).
+  **Blocked**: needs the actual rule data from the user as an export/unload or pasted text, not
+  transcribed from a screenshot (exact alphanumeric codes are too easy to misread by OCR) — don't
+  build the lookup against guessed data.
 - Two proposal details were cut off in the original scanned document and are still unconfirmed:
   the "Group offers based on" grouping key (Create Campaign), and the full "Manual inserts" list
   (only "CPP" was visible before the scan ran out).

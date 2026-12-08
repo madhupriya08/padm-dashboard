@@ -108,7 +108,16 @@ WITH ELIGIBLE_OFFER AS
             O.CAMPAIGN_GROUP_MAIL_DATE
         )::DATE AS REPORTING_MONTH
 
+        -- Multiple Account must be checked before MAP/PAREMAIL -- those offers carry
+        -- CAMPAIGN_GROUP_CODE of MAP or PAREMAIL too, same as a real Remail.
         , CASE
+            WHEN UPPER(
+                TRIM(
+                    O.CAMPAIGN_TYPE_NAME
+                )
+            ) = 'MULTIPLE ACCOUNT'
+            THEN 'MULTIPLE_ACCOUNT'
+
             WHEN UPPER(
                 TRIM(
                     O.CAMPAIGN_GROUP_CODE
@@ -124,7 +133,17 @@ WITH ELIGIBLE_OFFER AS
                 'MAP',
                 'PAREMAIL'
             )
+            AND COALESCE(
+                UPPER(
+                    TRIM(
+                        O.CAMPAIGN_TYPE_NAME
+                    )
+                ),
+                ''
+            ) <> 'MULTIPLE ACCOUNT'
             THEN 'REMAIL'
+
+            ELSE NULL
         END AS CAMPAIGN_TYPE
 
         , O.CAMPAIGN_IDENTIFICATION_CODE
@@ -210,6 +229,8 @@ CAMPAIGN_GRAIN AS
                 THEN 1
             WHEN CAMPAIGN_TYPE = 'REMAIL'
                 THEN 2
+            WHEN CAMPAIGN_TYPE = 'MULTIPLE_ACCOUNT'
+                THEN 3
         END AS CAMPAIGN_SEQUENCE
 
         , LISTAGG(
@@ -282,6 +303,8 @@ SELECT
             THEN 'Main'
         WHEN CAMPAIGN_TYPE = 'REMAIL'
             THEN 'Remail'
+        WHEN CAMPAIGN_TYPE = 'MULTIPLE_ACCOUNT'
+            THEN 'Multiple Account'
     END
     || ' Campaign'
         AS CAMPAIGN_DISPLAY_NAME
