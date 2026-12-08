@@ -100,6 +100,7 @@ def render(session):
         return
     ui.show_flash(SCOPE)
     definitions = repository.assumption_definitions(session)
+    definitions = definitions[definitions["ASSUMPTION_CODE"] == "UNIT_COST"].reset_index(drop=True)
     if definitions.empty:
         st.error("DM_PADM_ASSUMPTION_DEFINITION is empty -- run sql/reference_and_lookup_tables.sql.")
         return
