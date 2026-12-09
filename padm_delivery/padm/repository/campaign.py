@@ -462,6 +462,80 @@ def activate_campaign(session, campaign_id, reason):
     )
 
 
+# Columns compared to detect a COLUMN_CHANGED ACM refresh event -- the same business-meaningful
+# fields DM_PADM_CAMPAIGN_OFFER.SOURCE_ROW_HASH is already built from, plus a few more an analyst
+# would actually want to see change (status, underwriting flag, bureau scores).
+_ACM_DIFF_COLUMNS = ("PROGRAM_CODE", "PROGRAM_VERSION_NUMBER", "OFFER_DESCRIPTION", "SOURCE_CPP",
+                     "OFFER_STATUS", "UNDERWRITING_FLAG", "CREDIT_BUREAU_SCORE", "CRS_SCORE")
+
+
+def _acm_diff_column_blocks(old_alias, new_alias, columns=_ACM_DIFF_COLUMNS):
+    return "\nUNION ALL\n".join(f"""
+        SELECT {old_alias}.OFFER_RESERVATION_CODE, 'COLUMN_CHANGED' AS CHANGE_CATEGORY, '{col}' AS COLUMN_NAME,
+               TO_VARCHAR({old_alias}.{col}) AS BEFORE_VALUE, TO_VARCHAR({new_alias}.{col}) AS AFTER_VALUE
+        FROM {{old_table}} {old_alias}
+        JOIN {{new_table}} {new_alias} ON {new_alias}.OFFER_RESERVATION_CODE = {old_alias}.OFFER_RESERVATION_CODE
+        WHERE {{old_where}}
+          AND COALESCE(TO_VARCHAR({old_alias}.{col}), '') <> COALESCE(TO_VARCHAR({new_alias}.{col}), '')
+    """ for col in columns)
+
+
+def _record_acm_refresh(session, campaign_id, old_source_version_id, source_version_id,
+                         old_version_number, next_version, reason):
+    refresh_id = str(uuid.uuid4())
+    binds = {"refresh_id": refresh_id, "campaign_id": campaign_id, "old_source_version_id": old_source_version_id,
+             "source_version_id": source_version_id, "old_version": old_version_number, "next_version": next_version}
+
+    column_blocks = _acm_diff_column_blocks("OLD", "NEW").format(
+        old_table=f"{SCHEMA}.DM_PADM_CAMPAIGN_OFFER", new_table=f"{SCHEMA}.DM_PADM_CAMPAIGN_OFFER",
+        old_where="OLD.CAMPAIGN_ID = %(campaign_id)s AND OLD.CAMPAIGN_SOURCE_VERSION_ID = %(old_source_version_id)s "
+                  "AND NEW.CAMPAIGN_SOURCE_VERSION_ID = %(source_version_id)s",
+    )
+    exec_sql(session, f"""
+        INSERT INTO {SCHEMA}.DM_PADM_ACM_REFRESH_CHANGE
+            (ACM_REFRESH_CHANGE_ID, ACM_REFRESH_ID, CAMPAIGN_ID, OFFER_RESERVATION_CODE, CHANGE_CATEGORY,
+             COLUMN_NAME, BEFORE_VALUE, AFTER_VALUE, BASE_SOURCE_VERSION_NUMBER, TARGET_SOURCE_VERSION_NUMBER)
+        SELECT UUID_STRING(), %(refresh_id)s, %(campaign_id)s, OLD.OFFER_RESERVATION_CODE, 'OFFER_REMOVED', 'OFFER',
+               OLD.OFFER_DESCRIPTION, NULL, %(old_version)s, %(next_version)s
+        FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER OLD
+        WHERE OLD.CAMPAIGN_ID = %(campaign_id)s AND OLD.CAMPAIGN_SOURCE_VERSION_ID = %(old_source_version_id)s
+          AND NOT EXISTS (SELECT 1 FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER NEW
+                          WHERE NEW.CAMPAIGN_SOURCE_VERSION_ID = %(source_version_id)s
+                            AND NEW.OFFER_RESERVATION_CODE = OLD.OFFER_RESERVATION_CODE)
+        UNION ALL
+        SELECT UUID_STRING(), %(refresh_id)s, %(campaign_id)s, NEW.OFFER_RESERVATION_CODE, 'OFFER_ADDED', 'OFFER',
+               NULL, NEW.OFFER_DESCRIPTION, %(old_version)s, %(next_version)s
+        FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER NEW
+        WHERE NEW.CAMPAIGN_ID = %(campaign_id)s AND NEW.CAMPAIGN_SOURCE_VERSION_ID = %(source_version_id)s
+          AND NOT EXISTS (SELECT 1 FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER OLD
+                          WHERE OLD.CAMPAIGN_SOURCE_VERSION_ID = %(old_source_version_id)s
+                            AND OLD.OFFER_RESERVATION_CODE = NEW.OFFER_RESERVATION_CODE)
+        UNION ALL
+        SELECT UUID_STRING(), %(refresh_id)s, %(campaign_id)s, D.OFFER_RESERVATION_CODE, D.CHANGE_CATEGORY,
+               D.COLUMN_NAME, D.BEFORE_VALUE, D.AFTER_VALUE, %(old_version)s, %(next_version)s
+        FROM ({column_blocks}) AS D
+    """, binds)
+
+    counts = session.sql(f"""
+        SELECT SUM(IFF(CHANGE_CATEGORY = 'OFFER_ADDED', 1, 0)), SUM(IFF(CHANGE_CATEGORY = 'OFFER_REMOVED', 1, 0)),
+               COUNT(DISTINCT IFF(CHANGE_CATEGORY = 'COLUMN_CHANGED', OFFER_RESERVATION_CODE, NULL)),
+               SUM(IFF(CHANGE_CATEGORY = 'COLUMN_CHANGED', 1, 0))
+        FROM {SCHEMA}.DM_PADM_ACM_REFRESH_CHANGE WHERE ACM_REFRESH_ID = ?
+    """, params=[refresh_id]).collect()[0]
+    added, removed, changed_offers, changed_columns = (int(c or 0) for c in counts)
+
+    exec_sql(session, f"""
+        INSERT INTO {SCHEMA}.DM_PADM_ACM_REFRESH
+            (ACM_REFRESH_ID, CAMPAIGN_ID, BASE_SOURCE_VERSION_NUMBER, TARGET_SOURCE_VERSION_NUMBER,
+             REFRESH_STATUS, ADDED_OFFER_COUNT, REMOVED_OFFER_COUNT, CHANGED_OFFER_COUNT, CHANGED_COLUMN_COUNT,
+             REPROCESSED_BY, REPROCESSED_TS)
+        SELECT %(refresh_id)s, %(campaign_id)s, %(old_version)s, %(next_version)s, 'REPROCESSED',
+               %(added)s, %(removed)s, %(changed_offers)s, %(changed_columns)s, CURRENT_USER(), CURRENT_TIMESTAMP()
+    """, {**binds, "added": added, "removed": removed, "changed_offers": changed_offers,
+          "changed_columns": changed_columns})
+    return refresh_id
+
+
 def reprocess_campaign(session, campaign_id, reason):
     if not reason or not reason.strip():
         return campaign_id, "Change Reason is required."
@@ -546,6 +620,8 @@ def reprocess_campaign(session, campaign_id, reason):
                 binds,
             )
             _insert_source_snapshot(session, binds)
+            _record_acm_refresh(session, campaign_id, old_source_version_id, source_version_id,
+                                 old_version_number, next_version, reason.strip())
 
             exec_sql(
                 session,
@@ -698,6 +774,93 @@ def reprocess_campaign(session, campaign_id, reason):
     return campaign_id, (
         f"Campaign reprocessed with the latest ACM data (source v{next_version}); status reset to DRAFT. "
         f"Offers: {offer_count}. Review the Pre Signature Page and Signature Page before resubmitting."
+    )
+
+
+def acm_change_preview(session, campaign_id):
+    """Read-only before/after diff of the campaign's current offer snapshot vs. the live ACM
+    source, for display before Reprocess runs. Mirrors the dedup/compare logic Reprocess itself
+    uses (_insert_source_snapshot / _record_acm_refresh) but writes nothing."""
+    header = session.sql(
+        f"SELECT REPORTING_MONTH, CAMPAIGN_TYPE FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
+        params=[campaign_id],
+    ).collect()
+    if not header:
+        return None
+    reporting_month, campaign_type = header[0][0], header[0][1]
+    binds = {"campaign_id": campaign_id, "reporting_month": reporting_month, "type": campaign_type}
+
+    column_blocks = _acm_diff_column_blocks("OLD", "NEW").format(
+        old_table="OLD_OFFER", new_table="LIVE_OFFER",
+        old_where="TRUE",
+    )
+    live_cte = f"""
+        WITH LIVE_OFFER AS (
+            SELECT S.OFFER_RESERVATION_CODE, S.PROGRAM_CODE, S.PROGRAM_VERSION_NUMBER,
+                   S.OFFER_DESCRIPTION, S.SOURCE_CPP, S.SOURCE_OFFER_STATUS AS OFFER_STATUS,
+                   S.UNDERWRITING_FLAG, S.CREDIT_BUREAU_SCORE, S.CRS_SCORE
+            FROM {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE AS S
+            WHERE DATE_TRUNC('MONTH', S.SOURCE_MAIL_DATE)::DATE = %(reporting_month)s
+              AND {_acm_type_filter("S.SOURCE_CAMPAIGN_GROUP_CODE")}
+            QUALIFY ROW_NUMBER() OVER (
+                PARTITION BY S.OFFER_RESERVATION_CODE ORDER BY S.SOURCE_MAIL_DATE DESC, S.SOURCE_RECORD_ID DESC
+            ) = 1
+        ),
+        OLD_OFFER AS (
+            SELECT OFFER_RESERVATION_CODE, PROGRAM_CODE, PROGRAM_VERSION_NUMBER, OFFER_DESCRIPTION,
+                   SOURCE_CPP, OFFER_STATUS, UNDERWRITING_FLAG, CREDIT_BUREAU_SCORE, CRS_SCORE
+            FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER
+            WHERE CAMPAIGN_ID = %(campaign_id)s AND IS_CURRENT = TRUE
+        )
+    """
+    return df(
+        session,
+        f"""
+        {live_cte}
+        SELECT OLD_OFFER.OFFER_RESERVATION_CODE, 'OFFER_REMOVED' AS CHANGE_CATEGORY, 'OFFER' AS COLUMN_NAME,
+               OLD_OFFER.OFFER_DESCRIPTION AS BEFORE_VALUE, NULL AS AFTER_VALUE
+        FROM OLD_OFFER
+        WHERE NOT EXISTS (SELECT 1 FROM LIVE_OFFER
+                          WHERE LIVE_OFFER.OFFER_RESERVATION_CODE = OLD_OFFER.OFFER_RESERVATION_CODE)
+        UNION ALL
+        SELECT LIVE_OFFER.OFFER_RESERVATION_CODE, 'OFFER_ADDED', 'OFFER', NULL, LIVE_OFFER.OFFER_DESCRIPTION
+        FROM LIVE_OFFER
+        WHERE NOT EXISTS (SELECT 1 FROM OLD_OFFER
+                          WHERE OLD_OFFER.OFFER_RESERVATION_CODE = LIVE_OFFER.OFFER_RESERVATION_CODE)
+        UNION ALL
+        SELECT D.OFFER_RESERVATION_CODE, D.CHANGE_CATEGORY, D.COLUMN_NAME, D.BEFORE_VALUE, D.AFTER_VALUE
+        FROM ({column_blocks}) AS D
+        ORDER BY CHANGE_CATEGORY, OFFER_RESERVATION_CODE, COLUMN_NAME
+        """,
+        binds,
+    )
+
+
+def acm_refresh_history(session, campaign_id):
+    return df(
+        session,
+        f"""
+        SELECT ACM_REFRESH_ID, BASE_SOURCE_VERSION_NUMBER, TARGET_SOURCE_VERSION_NUMBER, REFRESH_STATUS,
+               ADDED_OFFER_COUNT, REMOVED_OFFER_COUNT, CHANGED_OFFER_COUNT, CHANGED_COLUMN_COUNT,
+               REPROCESSED_BY, REPROCESSED_TS
+        FROM {SCHEMA}.DM_PADM_ACM_REFRESH
+        WHERE CAMPAIGN_ID = %(c)s
+        ORDER BY REPROCESSED_TS DESC NULLS LAST
+        """,
+        {"c": campaign_id},
+    )
+
+
+def acm_refresh_changes(session, campaign_id, acm_refresh_id):
+    return df(
+        session,
+        f"""
+        SELECT OFFER_RESERVATION_CODE, CHANGE_CATEGORY, COLUMN_NAME, BEFORE_VALUE, AFTER_VALUE
+        FROM {SCHEMA}.DM_PADM_ACM_REFRESH_CHANGE
+        WHERE CAMPAIGN_ID = %(c)s AND ACM_REFRESH_ID = %(r)s
+        ORDER BY CHANGE_CATEGORY, OFFER_RESERVATION_CODE, COLUMN_NAME
+        """,
+        {"c": campaign_id, "r": acm_refresh_id},
     )
 
 

@@ -299,6 +299,18 @@ def _status_section(session, campaign):
                        "current ACM offers as a new version, carries forward segment allocations and "
                        "Pre Signature Page quantities (matched by reservation code), and resets status "
                        "to DRAFT so the normal review runs again. The previous version is kept for audit.")
+            preview = repository.acm_change_preview(session, campaign["id"])
+            with st.expander(f"What will change ({len(preview)} offer/field changes)" if not preview.empty
+                              else "What will change (no differences found)", expanded=not preview.empty):
+                if not preview.empty:
+                    st.dataframe(preview.rename(columns={
+                        "OFFER_RESERVATION_CODE": "Reservation Code", "CHANGE_CATEGORY": "Change",
+                        "COLUMN_NAME": "Field", "BEFORE_VALUE": "Before", "AFTER_VALUE": "After",
+                    }), hide_index=True)
+                else:
+                    st.caption("The live ACM source matches this campaign's current snapshot for the "
+                               "fields tracked here; Reprocess may still pick up an updated row count "
+                               "or mail-date range not shown in this field-level diff.")
             with st.container(horizontal=True, vertical_alignment="bottom"):
                 reason = ui.reason_input("cc_reprocess_reason")
                 if st.button("Reprocess", type="primary", icon=":material/sync:", key="cc_reprocess"):
@@ -352,6 +364,34 @@ def _status_section(session, campaign):
     with st.expander("Change audit (all data changes)"):
         changes = repository.change_history(session, campaign["id"])
         st.dataframe(changes, hide_index=True) if not changes.empty else st.caption("No changes recorded yet.")
+    with st.expander("ACM refresh history (Reprocess runs: what came in from ACM, before/after)"):
+        refreshes = repository.acm_refresh_history(session, campaign["id"])
+        if refreshes.empty:
+            st.caption("No Reprocess runs yet for this campaign.")
+        else:
+            st.dataframe(refreshes.rename(columns={
+                "BASE_SOURCE_VERSION_NUMBER": "From version", "TARGET_SOURCE_VERSION_NUMBER": "To version",
+                "REFRESH_STATUS": "Status", "ADDED_OFFER_COUNT": "Offers added",
+                "REMOVED_OFFER_COUNT": "Offers removed", "CHANGED_OFFER_COUNT": "Offers changed",
+                "CHANGED_COLUMN_COUNT": "Field changes", "REPROCESSED_BY": "Reprocessed by",
+                "REPROCESSED_TS": "Reprocessed at",
+            }), hide_index=True)
+            refresh_options = {
+                f"v{row['BASE_SOURCE_VERSION_NUMBER']} -> v{row['TARGET_SOURCE_VERSION_NUMBER']} "
+                f"({row['REPROCESSED_TS']})": row["ACM_REFRESH_ID"]
+                for _, row in refreshes.iterrows()
+            }
+            chosen = st.selectbox("View before/after detail for a run", list(refresh_options.keys()),
+                                   key="cc_acm_refresh_pick")
+            if chosen:
+                detail = repository.acm_refresh_changes(session, campaign["id"], refresh_options[chosen])
+                if detail.empty:
+                    st.caption("No field-level detail recorded for this run.")
+                else:
+                    st.dataframe(detail.rename(columns={
+                        "OFFER_RESERVATION_CODE": "Reservation Code", "CHANGE_CATEGORY": "Change",
+                        "COLUMN_NAME": "Field", "BEFORE_VALUE": "Before", "AFTER_VALUE": "After",
+                    }), hide_index=True)
 
 
 def render(session):
