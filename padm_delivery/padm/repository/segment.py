@@ -170,6 +170,23 @@ def discover_segments(session):
             """,
             {"b": batch_id},
         )
+        # Every newly promoted segment also needs a CDE_MATRIX_KEY -- same formula as
+        # _assign_cde_matrix_key(), applied in bulk here since a batch can promote many rows at once.
+        exec_sql(
+            session,
+            f"""
+            UPDATE {SCHEMA}.DM_PADM_SEGMENT_1
+            SET CDE_MATRIX_KEY = REGEXP_REPLACE(
+                UPPER(SEGMENT_NAME || LEFT(COALESCE(CREDIT_BUREAU_SCORE, TO_VARCHAR(SCORE_MIN)), 3) ||
+                      LEFT(COALESCE(ANNUAL_FEE, ''), 3) || LEFT(COALESCE(CRS_SCORE, ''), 3)),
+                '[^A-Z0-9$]', ''
+            )
+            WHERE CDE_MATRIX_KEY IS NULL
+              AND SEGMENT_KEY IN (SELECT SEGMENT_KEY FROM {SCHEMA}.DM_PADM_SEGMENT_DISCOVERY_STAGE
+                                  WHERE DISCOVERY_BATCH_ID = %(b)s AND MATCH_STATUS = 'NEW_SEGMENT')
+            """,
+            {"b": batch_id},
+        )
     counts = df(
         session,
         f"""
@@ -376,10 +393,31 @@ def create_segment(session, campaign_id, fields, offer_ids, reason):
             """,
             [record[c] for c in columns],
         )
+        _assign_cde_matrix_key(session, segment_id)
         _change_event(session, campaign_id, "SEGMENT", segment_id, "CREATED", None, record, reason)
         _ensure_campaign_segment(session, campaign_id, segment_id, reason, "MANUAL_CREATE")
         _insert_allocations(session, campaign_id, segment_id, offer_ids, reason, "MANUAL_CREATE")
     return segment_id
+
+
+def _assign_cde_matrix_key(session, segment_id):
+    """Same formula as the one-time backfill in sql/cde_dynamic_upload_objects.sql -- applied here too
+    so a segment created (or later filled in) through the app also gets a usable CDE_MATRIX_KEY,
+    instead of staying NULL forever and never being routable in CDE Upload. Never overwrites an
+    existing key (WHERE CDE_MATRIX_KEY IS NULL), so this is safe to call on any segment at any time."""
+    exec_sql(
+        session,
+        f"""
+        UPDATE {SCHEMA}.DM_PADM_SEGMENT_1
+        SET CDE_MATRIX_KEY = REGEXP_REPLACE(
+            UPPER(SEGMENT_NAME || LEFT(COALESCE(CREDIT_BUREAU_SCORE, TO_VARCHAR(SCORE_MIN)), 3) ||
+                  LEFT(COALESCE(ANNUAL_FEE, ''), 3) || LEFT(COALESCE(CRS_SCORE, ''), 3)),
+            '[^A-Z0-9$]', ''
+        )
+        WHERE SEGMENT_ID = %(s)s AND CDE_MATRIX_KEY IS NULL
+        """,
+        {"s": segment_id},
+    )
 
 
 def reuse_segment(session, campaign_id, segment_id, offer_ids, reason):

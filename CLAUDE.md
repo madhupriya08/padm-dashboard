@@ -93,13 +93,18 @@ allocation → assumptions → calculation → sign-off, with every write versio
    for it), and only allows Activate once every eligible segment is routed and zero rows were
    rejected. This is a *different* feature from the single-segment CDE upload/selection-percentage
    grid on the **Segment Viewer** tab (item 7 below, `repository/cde_selection.py`) — don't confuse
-   the two. **Known gap, not yet done**: the real production workbook still isn't fully in hand
-   (per the spec's own "CDE Inputs Needed" tab, only a partial reference file exists; full
-   end-to-end activation hasn't been tested against a complete one), and the Selection Grid /
-   calculation chain on Segment Viewer (`ensure_working_grid` → `VW_PADM_CDE_GRID_CURRENT`) still
-   reads the *old* single-segment pipeline, not this new one — reconciling that grain (TRM10 tier
-   1-20 vs. this system's free-text `TIER_VALUE`) was never specified and needs the user's input,
-   not a guess, so it's deliberately left alone for now.
+   the two. **Bridged this session**: `VW_PADM_CDE_GRID_CURRENT` (feeds `ensure_working_grid` →
+   the Selection % grid → `VW_PADM_SEGMENT_CALCULATION_CURRENT`) now prefers the dynamic CDE
+   Upload's `DM_PADM_SEGMENT_CDE_VALUE` per campaign+segment (casting its free-text `TIER_VALUE` to
+   a number — a non-numeric tier, e.g. from a future non-TRM10 model, is left out rather than
+   guessed), falling back to the old single-segment CSV upload only for a segment the dynamic
+   upload hasn't usably covered. `create_segment()`/`discover_segments()` also now auto-assign
+   `CDE_MATRIX_KEY` at creation (same formula as the original one-time backfill) so a segment made
+   through the app is always routable in CDE Upload, not just the ones that existed when that
+   backfill ran. **Still a real gap**: the actual production workbook still isn't fully in hand
+   (per the spec's own "CDE Inputs Needed" tab, only a partial reference file exists) — the pipeline
+   and its downstream grid are now wired end to end, but haven't been exercised against a complete
+   real workbook yet.
 6. **Population Description** — built, unchanged this session; deferred for further work (see
    Future Scope) but currently functional as originally specified.
 7. **Segment Viewer** — this is where segment-level CPP/NBR/Unwind Rate/other overrides and the

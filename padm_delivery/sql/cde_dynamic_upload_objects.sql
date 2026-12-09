@@ -168,6 +168,61 @@ SET CDE_MATRIX_KEY = REGEXP_REPLACE(
 )
 WHERE CDE_MATRIX_KEY IS NULL;
 
+-- One-off catch-up: run this again any time (safe, re-run WHERE CDE_MATRIX_KEY IS NULL) to pick up
+-- segments created between an earlier run of this file and today -- going forward,
+-- padm/repository/segment.py's create_segment()/discover_segments() apply this same formula
+-- automatically at creation time, so new segments never sit without a key.
+
+-- Re-run safe. Supersedes the VW_PADM_CDE_GRID_CURRENT defined in
+-- sql/views_campaign_offer_and_acm_source.sql -- that version only ever read the OLD single-segment
+-- CSV upload (DM_PADM_CDE_DETAIL / DM_PADM_CDE_LOAD_BATCH, uploaded directly on Segment Viewer).
+-- This bridges in the real, spec-driven dynamic CDE Upload (DM_PADM_SEGMENT_CDE_VALUE, built in this
+-- same file) as the PREFERRED source per campaign+segment: when a segment has an activated dynamic
+-- upload, its values populate the Selection Grid / calculation chain directly -- no separate manual
+-- CSV upload needed. A segment with no dynamic upload still falls back to the legacy CSV path
+-- untouched, so nothing that worked before stops working.
+CREATE OR REPLACE VIEW VW_PADM_CDE_GRID_CURRENT AS
+WITH DYNAMIC AS (
+    SELECT
+          CAMPAIGN_ID
+        , SEGMENT_ID
+        , TRY_CAST(TIER_VALUE AS NUMBER) AS RESPONSE_MODEL_TIER
+        , TIMES_MAILED_BUCKET
+        , SUM(DISTINCT_EPIN_COUNT)::NUMBER(38,6) AS CDE_VOLUME
+        , MAX(CDE_UPLOAD_BATCH_ID) AS CDE_LOAD_BATCH_ID
+        , MAX(CDE_VERSION_NUMBER) AS CDE_VERSION_NUMBER
+    FROM DM_PADM_SEGMENT_CDE_VALUE
+    -- A tier value that isn't a plain number (a free-text tier from a non-TRM10 workbook) can't be
+    -- plotted on this TRM10 grid -- those rows are left out here, not silently miscounted, and the
+    -- segment falls back to LEGACY below instead.
+    WHERE IS_CURRENT = TRUE AND TRY_CAST(TIER_VALUE AS NUMBER) IS NOT NULL
+    GROUP BY CAMPAIGN_ID, SEGMENT_ID, TRY_CAST(TIER_VALUE AS NUMBER), TIMES_MAILED_BUCKET
+),
+LEGACY AS (
+    SELECT
+          D.CAMPAIGN_ID
+        , D.SEGMENT_ID
+        , D.TRM10_TIER AS RESPONSE_MODEL_TIER
+        , D.TIMES_MAILED_BUCKET
+        , SUM(D.DISTINCT_EPIN_COUNT)::NUMBER(38,6) AS CDE_VOLUME
+        , B.CDE_LOAD_BATCH_ID
+        , B.VERSION_NUMBER AS CDE_VERSION_NUMBER
+    FROM DM_PADM_CDE_DETAIL AS D
+    INNER JOIN DM_PADM_CDE_LOAD_BATCH AS B
+        ON D.CDE_LOAD_BATCH_ID = B.CDE_LOAD_BATCH_ID
+       AND B.ACTIVE_FLAG = TRUE
+       AND B.VALIDATION_STATUS = 'VALID'
+    -- Only for a campaign+segment the dynamic upload hasn't usably covered -- the dynamic pipeline
+    -- wins whenever it has at least one usable row for that segment.
+    WHERE NOT EXISTS (
+        SELECT 1 FROM DYNAMIC DY WHERE DY.CAMPAIGN_ID = D.CAMPAIGN_ID AND DY.SEGMENT_ID = D.SEGMENT_ID
+    )
+    GROUP BY D.CAMPAIGN_ID, D.SEGMENT_ID, D.TRM10_TIER, D.TIMES_MAILED_BUCKET, B.CDE_LOAD_BATCH_ID, B.VERSION_NUMBER
+)
+SELECT * FROM DYNAMIC
+UNION ALL
+SELECT * FROM LEGACY;
+
 ALTER TABLE DM_PADM_CDE_UPLOAD_BATCH ADD COLUMN IF NOT EXISTS CAMPAIGN_ID VARCHAR(36);
 ALTER TABLE DM_PADM_CDE_UPLOAD_BATCH ADD COLUMN IF NOT EXISTS CAMPAIGN_WORKING_VERSION_NUMBER NUMBER(10,0);
 ALTER TABLE DM_PADM_CDE_UPLOAD_BATCH ADD COLUMN IF NOT EXISTS CAMPAIGN_ASSUMPTION_VERSION_ID VARCHAR(36);

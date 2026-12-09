@@ -135,10 +135,15 @@ def _cde_section(session, campaign, segment):
         st.success(f"Selection grid source -- version {row['VERSION_NUMBER']} ({row['SOURCE_FILE_NAME']}, "
                    f"{row['LOADED_ROW_COUNT']} cells), activated by {row['ACTIVATED_BY']} at {row['ACTIVATED_TS']}.",
                    icon=":material/check_circle:")
-    st.caption("The grids below (Selection %, Working/Final calculation) still run off this single-segment upload "
-               "until they're repointed at the activated CDE above.")
+    dynamic_cde = repository.segment_cde_values(session, campaign["id"], segment_id)
+    if not dynamic_cde.empty:
+        st.caption("The grids below are populated from the activated CDE Upload above (Tier -> Response Model "
+                   "Tier, Times Mailed, Volume) -- no separate upload needed here for this segment.")
+    else:
+        st.caption("No activated CDE Upload for this segment yet -- the grids below fall back to a direct "
+                   "single-segment CSV/Excel upload here instead.")
     with st.expander("Upload CDE volume for the Selection Grid (CSV / Excel)" if active.empty else "Load a new CDE version",
-                      expanded=active.empty and not campaign["locked"]):
+                      expanded=active.empty and dynamic_cde.empty and not campaign["locked"]):
         st.caption("Stored in DM_PADM_CDE_LOAD_BATCH / DM_PADM_CDE_DETAIL (same tables for every campaign). "
                    "Layout: first column = TRM10 tier (1-20), other headers = Times Mailed 0-8 / 9+, values = Count Distinct EPIN.")
         uploaded = st.file_uploader("CDE file", type=["csv", "xlsx", "xls"], disabled=campaign["locked"],
