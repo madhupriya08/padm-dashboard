@@ -37,5 +37,18 @@ above, which happened to share its name), `others.sql`, `incomplete.sql`, and an
 into the files above, reorganized and with trimmed comments; nothing was dropped (verified by
 diffing the old scripts against the new files with comments stripped — identical).
 
+## Later additions (run whenever you're ready for each feature; no fixed order among these 4)
+
+These were pulled verbatim from DDL the user had already supplied in uploaded screenshot PDFs
+(`New_sql_additions_1.pdf`, `New_sql_changes_3.pdf`, `New_sql_change_2.pdf`) and added here once
+located — not part of the original 13-file deploy sequence above.
+
+| File | What it does | Re-run safe? |
+|------|---------------|---------------|
+| `score_range_lift_tier.sql` | Seeds the 15 LIFT score ranges into `DM_PADM_SCORE_RANGE_RULE_1` (which already exists) and adds `VW_PADM_LIFT_TIER_RULE_CURRENT` (`TIER_VALUE` = `SCORE_MIN`, except 652 → 651). | Yes |
+| `acm_refresh_history.sql` | `DM_PADM_ACM_REFRESH` / `DM_PADM_ACM_REFRESH_CHANGE` (per-Reprocess-run history, with row-level OFFER_ADDED/REMOVED/COLUMN_CHANGED detail) + `VW_PADM_ACM_REFRESH_LATEST`. | Yes |
+| `underwriting_flag_rule.sql` | `DM_PADM_UNDERWRITING_FLAG_RULE` table + `VW_PADM_UNDERWRITING_FLAG_RULE_CURRENT` view. **Structure only — the ~800-row seed data was not transcribed from screenshots and still needs to come from a real export.** | Yes (table/view DDL only) |
+| `cde_dynamic_upload_objects.sql` | The 9 new dynamic CDE upload staging/current objects (spec tabs 19-25), plus the `DM_PADM_SEGMENT_1.CDE_MATRIX_KEY` column/backfill and 4 new columns on `DM_PADM_CDE_UPLOAD_BATCH` tying a batch to a campaign/assumption version. Creates objects only — no upload/parse/pivot logic yet (still blocked on a real sample file, see CLAUDE.md section 5). | Yes |
+
 Full detail, kept up to date as a living doc: the Functional Specification doc —
 https://claude.ai/artifact/EYMdLmed3ceKpaKrQUxuc4
