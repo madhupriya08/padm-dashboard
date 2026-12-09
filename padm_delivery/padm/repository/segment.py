@@ -40,19 +40,31 @@ def segments_master(session):
     return df(session, f"SELECT * FROM {SCHEMA}.DM_PADM_SEGMENT_1 WHERE ACTIVE_FLAG = TRUE ORDER BY SEGMENT_NAME")
 
 
-def segment_key(source_name, score_type, score_min, score_max):
-    return f"{(source_name or '').upper()}|{score_type.upper()}|{int(score_min)}|{int(score_max)}"
+def segment_key(source_name, score_type, score_min, score_max, prospect_segment_type=None,
+                 network=None, mla_flag=None, response_model_type=None, risk_score_type=None):
+    """A segment's governed identity: the original 4 fields (Source Bureau, Score Type, Score Min,
+    Score Max) widened to the full set of now-mandatory fields (everything except Annual Fee,
+    which stays optional and so is deliberately left out of identity). Any change across this
+    combination makes it a different segment. Null-safe (each missing field becomes "" rather than
+    breaking the key into a different number of parts), and must match discover_segments()'s own
+    SQL-side computation of this same key exactly, field for field."""
+    parts = [source_name, score_type, prospect_segment_type, network, mla_flag,
+             response_model_type, risk_score_type]
+    return "|".join([(p or "").upper() for p in parts[:2]] + [str(int(score_min)), str(int(score_max))]
+                     + [(p or "").upper() for p in parts[2:]])
 
 
 def campaign_segment_key(campaign_id, segment_id):
     return f"{campaign_id}|{segment_id}"
 
 
-def find_segment(session, score_type, score_min, score_max, source_name):
+def find_segment(session, score_type, score_min, score_max, source_name, prospect_segment_type=None,
+                  network=None, mla_flag=None, response_model_type=None, risk_score_type=None):
     return df(
         session,
         f"SELECT * FROM {SCHEMA}.DM_PADM_SEGMENT_1 WHERE ACTIVE_FLAG = TRUE AND SEGMENT_KEY = %(k)s",
-        {"k": segment_key(source_name, score_type, score_min, score_max)},
+        {"k": segment_key(source_name, score_type, score_min, score_max, prospect_segment_type,
+                           network, mla_flag, response_model_type, risk_score_type)},
     )
 
 
@@ -66,13 +78,23 @@ def discover_segments(session):
                    BUREAU_SCORE_TYPE AS SCORE_TYPE, SCORE_MIN, SCORE_MAX,
                    COALESCE(PROSPECT_SEGMENT_TYPE, 'ALL') AS PROSPECT_SEGMENT_TYPE,
                    ANNUAL_FEE, NETWORK, MLA_FLAG, RESPONSE_MODEL_TYPE, RISK_SCORE_TYPE, MAIL_REMAIL,
-                   UPPER(SOURCE) || '|' || UPPER(BUREAU_SCORE_TYPE) || '|' || SCORE_MIN || '|' || SCORE_MAX
-                       AS SEGMENT_KEY
+                   -- Must match segment_key() in this file field-for-field (same order, same
+                   -- "missing becomes empty string, not NULL" rule) -- a mailfile-synced segment
+                   -- and a manually-created one with identical fields need the same key, and
+                   -- Snowflake's || turns the WHOLE expression NULL the moment any one part is
+                   -- NULL, so every optional part here is COALESCE-guarded.
+                   UPPER(SOURCE) || '|' || UPPER(BUREAU_SCORE_TYPE) || '|' || SCORE_MIN || '|' || SCORE_MAX || '|' ||
+                   UPPER(COALESCE(PROSPECT_SEGMENT_TYPE, 'ALL')) || '|' || UPPER(COALESCE(NETWORK, '')) || '|' ||
+                   UPPER(COALESCE(MLA_FLAG, '')) || '|' || UPPER(COALESCE(RESPONSE_MODEL_TYPE, '')) || '|' ||
+                   UPPER(COALESCE(RISK_SCORE_TYPE, '')) AS SEGMENT_KEY
             FROM {SCHEMA}.VW_PADM_SEGMENT_SOURCE_CANDIDATE
             WHERE SCORE_MIN IS NOT NULL AND SCORE_MAX IS NOT NULL AND SOURCE IS NOT NULL
               AND BUREAU_SCORE_TYPE IS NOT NULL
+            -- Partitioned by the full widened key (not just the original 4 fields) -- otherwise two
+            -- genuinely different segments that only differ in, say, Prospect Type would collapse
+            -- into one candidate row here and the other would never get synced.
             QUALIFY ROW_NUMBER() OVER (
-                PARTITION BY SOURCE, BUREAU_SCORE_TYPE, SCORE_MIN, SCORE_MAX
+                PARTITION BY SEGMENT_KEY
                 ORDER BY LAST_MAIL_DATE DESC, SOURCE_RECORD_COUNT DESC
             ) = 1
         ) AS S
@@ -89,6 +111,18 @@ def discover_segments(session):
         """,
     )
     return rows_affected(rows, "inserted")
+
+
+def previous_campaign_segments(session, campaign_id):
+    """Segments already on the immediately preceding campaign of the same type -- surfaced
+    separately from the full governed-segment list (segments_master()) so the common case, carrying
+    forward last month's own segments, is a one-click action instead of a search through every
+    segment ever created anywhere. None if there's no predecessor campaign; otherwise the same
+    frame shape as campaign_segments()."""
+    prior = previous_campaign(session, campaign_id)
+    if prior.empty:
+        return None
+    return campaign_segments(session, prior.iloc[0]["CAMPAIGN_ID"])
 
 
 def campaign_segments(session, campaign_id):
@@ -230,7 +264,9 @@ SEGMENT_OPTIONAL_FIELDS = [
 def create_segment(session, campaign_id, fields, offer_ids, reason):
     _assert_editable(session, campaign_id)
     if not find_segment(session, fields["SCORE_TYPE"], fields["SCORE_MIN"], fields["SCORE_MAX"],
-                         fields["SOURCE_NAME"]).empty:
+                         fields["SOURCE_NAME"], fields.get("PROSPECT_SEGMENT_TYPE"), fields.get("NETWORK"),
+                         fields.get("MLA_FLAG"), fields.get("RESPONSE_MODEL_TYPE"),
+                         fields.get("RISK_SCORE_TYPE")).empty:
         raise ProcedureError("A segment with these mandatory fields already exists -- reuse it instead.")
     segment_id = str(uuid.uuid4())
     record = {
@@ -241,8 +277,10 @@ def create_segment(session, campaign_id, fields, offer_ids, reason):
         **{f: (fields.get(f) or None) for f in SEGMENT_OPTIONAL_FIELDS},
     }
     record["PROSPECT_SEGMENT_TYPE"] = record["PROSPECT_SEGMENT_TYPE"] or "ALL"
-    record["SEGMENT_KEY"] = segment_key(fields["SOURCE_NAME"], fields["SCORE_TYPE"],
-                                         fields["SCORE_MIN"], fields["SCORE_MAX"])
+    record["SEGMENT_KEY"] = segment_key(
+        fields["SOURCE_NAME"], fields["SCORE_TYPE"], fields["SCORE_MIN"], fields["SCORE_MAX"],
+        record["PROSPECT_SEGMENT_TYPE"], record["NETWORK"], record["MLA_FLAG"],
+        record["RESPONSE_MODEL_TYPE"], record["RISK_SCORE_TYPE"])
     columns = list(record)
     select_list = ", ".join("PARSE_JSON(?)" if c == "TIMES_MAILED_FILTER" else "?" for c in columns)
     with transaction(session):

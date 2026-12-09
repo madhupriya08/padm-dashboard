@@ -7,8 +7,10 @@ SCOPE = "signature_page"
 
 def render(session):
     st.header("Signature Page")
-    campaign = ui.require_campaign(
-        session, exclude_types=("MULTIPLE_ACCOUNT",),
+    st.caption("Pick a month/year (and campaign type, if more than one exists for it) to view ANY "
+               "campaign's Signature Page -- not just the one currently active on the Campaign tab.")
+    campaign = ui.pick_campaign(
+        session, "sp", exclude_types=("MULTIPLE_ACCOUNT",),
         exclude_reason="Multiple Account campaigns are not shown on the Signature Page.")
     if campaign is None:
         return

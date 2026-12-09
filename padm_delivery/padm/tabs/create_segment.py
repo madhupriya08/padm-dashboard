@@ -11,13 +11,19 @@ SOURCE_SCORE_TYPES = {
 }
 NONE = "— none —"
 
-OPTIONAL_FIELDS = [
-    ("ANNUAL_FEE", "Annual Fee", "ANNUAL_FEE"),
+# Every segment-identity field is mandatory except Annual Fee -- a segment is considered unique by
+# any change across this full combination (see segment_key() in repository/segment.py), not just the
+# original 4 fields (Source Bureau, Score Type, Score Min, Score Max). Like those original 4, these
+# are fixed at creation (not editable afterwards) -- only Annual Fee can still be changed later.
+MANDATORY_EXTRA_FIELDS = [
     ("NETWORK", "Network", "NETWORK"),
     ("MLA_FLAG", "MLA", ["Y", "N"]),
     ("RISK_SCORE_TYPE", "Risk Score Type", "CRS_MODEL"),
     ("RESPONSE_MODEL_TYPE", "Response Model Type", "RESPONSE_MODEL_TYPE"),
     ("PROSPECT_SEGMENT_TYPE", "Prospect Type", ["PROSPECTING", "RETARGETING"]),
+]
+OPTIONAL_FIELDS = [
+    ("ANNUAL_FEE", "Annual Fee", "ANNUAL_FEE"),
 ]
 
 
@@ -58,6 +64,29 @@ def _optional_inputs(dropdowns, key, defaults=None, disabled=False):
     return values
 
 
+def _mandatory_inputs(dropdowns, key, defaults=None, disabled=False):
+    """Like _optional_inputs(), but for fields that are part of segment identity -- no blank
+    option. If a field's dropdown genuinely has no values yet (nothing mailed in the governing
+    60-day window for it), that's surfaced as a warning and the field is reported missing rather
+    than silently defaulting to something, so the caller can block Create until it's resolved."""
+    defaults = defaults or {}
+    values, missing = {}, []
+    cols = st.columns(3)
+    for i, (field, label, source) in enumerate(MANDATORY_EXTRA_FIELDS):
+        options = source if isinstance(source, list) else dropdowns.get(source, [])
+        current = _text(defaults.get(field))
+        options = sorted({str(o) for o in options} | ({current} if current else set()))
+        if not options:
+            cols[i % 3].warning(f"No values available yet for **{label}** -- check "
+                                 "VW_PADM_SEGMENT_DROPDOWN_60D.", icon=":material/warning:")
+            missing.append(label)
+            continue
+        choice = cols[i % 3].selectbox(f"{label} *", options, index=options.index(current) if current in options else 0,
+                                         key=f"{key}_{field}", disabled=disabled)
+        values[field] = choice
+    return values, missing
+
+
 def _create_form(session, campaign, offers, allocations, dropdowns):
     locked = campaign["locked"]
     rules = repository.score_range_rules(session)
@@ -93,14 +122,28 @@ def _create_form(session, campaign, offers, allocations, dropdowns):
         range_error = validation.validate_score_range(score_min, score_max, type_rules)
         if range_error:
             st.error(range_error)
+        with st.expander(f"Valid score ranges for {source} / {score_type}"):
+            st.dataframe(type_rules[["SCORE_RANGE_CODE", "SCORE_MIN", "SCORE_MAX"]]
+                         .rename(columns={"SCORE_RANGE_CODE": "Range Code", "SCORE_MIN": "Min",
+                                          "SCORE_MAX": "Max"}), hide_index=True)
         name = segment_name(score_type, score_min, score_max, source)
         st.text_input("Segment name (auto-generated)", value=name, disabled=True, key=f"cs_name_{name}")
 
-        st.markdown("**Optional fields** (values mailed in the last 60 days)")
+        st.markdown("**Additional mandatory fields** (*, values mailed in the last 60 days) -- "
+                     "fixed at creation, same as the fields above.")
+        mandatory, missing_mandatory = _mandatory_inputs(dropdowns, "cs_mand", disabled=locked)
+        if missing_mandatory:
+            st.error(f"Can't create a segment yet -- no values available for: {', '.join(missing_mandatory)}.")
+
+        st.markdown("**Optional fields**")
         optional = _optional_inputs(dropdowns, "cs_opt", disabled=locked)
         times_mailed = st.multiselect("Times Mailed", TIMES_MAILED_BUCKETS, key="cs_tm", disabled=locked)
 
-    existing = repository.find_segment(session, score_type, score_min, score_max, source) if not range_error else None
+    existing = (repository.find_segment(session, score_type, score_min, score_max, source,
+                                         mandatory.get("PROSPECT_SEGMENT_TYPE"), mandatory.get("NETWORK"),
+                                         mandatory.get("MLA_FLAG"), mandatory.get("RESPONSE_MODEL_TYPE"),
+                                         mandatory.get("RISK_SCORE_TYPE"))
+                if not range_error and not missing_mandatory else None)
     existing_id = existing.iloc[0]["SEGMENT_ID"] if existing is not None and not existing.empty else None
     on_campaign = existing_id is not None and existing_id in set(repository.campaign_segments(session, campaign["id"])["SEGMENT_ID"])
 
@@ -124,16 +167,42 @@ def _create_form(session, campaign, offers, allocations, dropdowns):
                 ui.run_action(SCOPE, lambda: repository.reuse_segment(session, campaign["id"], existing_id, selected, reason.strip()),
                               f"Segment {name} added to the campaign with {len(selected)} offer(s).")
         return
-    if st.button("Create Segment", type="primary", icon=":material/add:", disabled=locked or bool(range_error), key="cs_create"):
+    if st.button("Create Segment", type="primary", icon=":material/add:",
+                  disabled=locked or bool(range_error) or bool(missing_mandatory), key="cs_create"):
         if ui.require_reason(reason):
             fields = {"SEGMENT_NAME": name, "SOURCE_NAME": source, "SCORE_TYPE": score_type,
                       "SCORE_MIN": score_min, "SCORE_MAX": score_max, "MAIL_REMAIL": campaign["type"],
-                      "TIMES_MAILED_FILTER": times_mailed, **optional}
+                      "TIMES_MAILED_FILTER": times_mailed, **mandatory, **optional}
             ui.run_action(SCOPE, lambda: repository.create_segment(session, campaign["id"], fields, selected, reason.strip()),
                           f"Segment {name} created with {len(selected)} offer(s).")
 
 
+def _reuse_previous(session, campaign, segments):
+    prior_segments = repository.previous_campaign_segments(session, campaign["id"])
+    if prior_segments is None:
+        return
+    carry = prior_segments[~prior_segments["SEGMENT_ID"].isin(segments["SEGMENT_ID"])]
+    with st.expander(f"Carry forward last campaign's segments ({len(carry)} not yet on this campaign)",
+                      expanded=not carry.empty):
+        if carry.empty:
+            st.caption("Every segment from this campaign's predecessor is already on this campaign.")
+            return
+        st.caption("These were on the immediately preceding campaign of the same type. Reuse as-is "
+                   "below, change a segment's optional fields/offers after reusing it (Edit, below), "
+                   "or create a new segment instead via the form above.")
+        st.dataframe(carry[["SEGMENT_NAME", "SOURCE_NAME", "SCORE_TYPE", "SCORE_MIN", "SCORE_MAX",
+                             "PROSPECT_SEGMENT_TYPE", "NETWORK", "OFFER_COUNT"]], hide_index=True)
+        reason = ui.reason_input("cs_reuse_prev_reason", disabled=campaign["locked"])
+        if st.button(f"Reuse ALL {len(carry)} segment(s) from last campaign", icon=":material/history:",
+                      disabled=campaign["locked"], key="cs_reuse_prev_btn"):
+            if ui.require_reason(reason):
+                ui.run_action(SCOPE, lambda: repository.reuse_all_segments(
+                    session, campaign["id"], carry["SEGMENT_ID"].tolist(), reason.strip()),
+                    lambda n: f"{n} segment(s) carried forward from last campaign. Allocate offers to each via Edit below.")
+
+
 def _reuse_any(session, campaign, offers, allocations, segments):
+    _reuse_previous(session, campaign, segments)
     master = repository.segments_master(session)
     candidates = master[~master["SEGMENT_ID"].isin(segments["SEGMENT_ID"])]
     with st.expander("Reuse an existing governed segment"):
@@ -182,9 +251,10 @@ def _campaign_segments(session, campaign, offers, allocations, dropdowns):
                                format_func=lambda s: segments.set_index("SEGMENT_ID").loc[s, "SEGMENT_NAME"], key="cs_edit_pick")
     segment = segments.set_index("SEGMENT_ID").loc[segment_id]
     with st.container(border=True):
-        st.caption("Mandatory fields define the governed segment and its name, so they are fixed. Optional fields "
-                   "and offers can be edited. An offer may belong to more than one segment -- this list only "
-                   "changes this segment's own links.")
+        st.caption("Mandatory fields (including Network, MLA, Risk Score Type, Response Model Type, and "
+                   "Prospect Type) define the governed segment and its name, so they are fixed. Only Annual "
+                   "Fee and offers can be edited here. An offer may belong to more than one segment -- this "
+                   "list only changes this segment's own links.")
         changes = _optional_inputs(dropdowns, f"cs_edit_{segment_id}_{segment['ROW_VERSION']}",
                                     defaults=segment.to_dict(), disabled=locked)
         changed = {k: v for k, v in changes.items() if _text(v) != _text(segment.get(k))}
@@ -213,8 +283,10 @@ def _campaign_segments(session, campaign, offers, allocations, dropdowns):
 
 def render(session):
     st.header("Create Segment")
-    campaign = ui.require_campaign(
-        session, exclude_types=("MULTIPLE_ACCOUNT",),
+    st.caption("Pick a month/year (and campaign type, if more than one exists for it) to view or "
+               "build segments for ANY campaign -- not just the one currently active on the Campaign tab.")
+    campaign = ui.pick_campaign(
+        session, "cs", exclude_types=("MULTIPLE_ACCOUNT",),
         exclude_reason="Multiple Account campaigns are blocked from segment creation.")
     if campaign is None:
         return

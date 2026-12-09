@@ -87,7 +87,9 @@ def _campaign_level(session, campaign, definitions):
 
 def render(session):
     st.header("Assumptions and CDE Upload")
-    campaign = ui.require_campaign(session)
+    st.caption("Pick a month/year (and campaign type, if more than one exists for it) to view or "
+               "upload for ANY campaign -- not just the one currently active on the Campaign tab.")
+    campaign = ui.pick_campaign(session, "ca")
     if campaign is None:
         return
     ui.show_flash(SCOPE)

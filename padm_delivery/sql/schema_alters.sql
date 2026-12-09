@@ -36,6 +36,37 @@ WHERE SEGMENT_KEY IS NULL OR SEGMENT_KEY <>
 
 ALTER TABLE DM_PADM_SEGMENT_1 ADD CONSTRAINT UQ_PADM_SEGMENT_KEY UNIQUE (SEGMENT_KEY) ENABLE NOVALIDATE;
 
+-- Segment identity widened: every segment field is now mandatory except Annual Fee, and a segment
+-- is unique by the combination of ALL of them, not just the original 4 (Source Bureau, Score Type,
+-- Score Min, Score Max). Re-run this block whenever padm/repository/segment.py's segment_key()
+-- formula changes -- it must always match this SQL field-for-field.
+--
+-- 1) RUN THIS FIRST and review the result before the UPDATE below: finds any existing segments
+--    that would become duplicates of each other once Network/MLA/Risk Score Type/Response Model
+--    Type/Prospect Type are folded into the key (they're almost certainly fine if they only ever
+--    differed by Annual Fee, which is deliberately excluded from the key -- but if two truly
+--    different segments collapse together here, fix the data before running the UPDATE, or the
+--    first one found becomes the one every future lookup resolves to).
+--
+-- SELECT UPPER(COALESCE(SOURCE_NAME,'')) || '|' || UPPER(SCORE_TYPE) || '|' || SCORE_MIN || '|' || SCORE_MAX || '|' ||
+--        UPPER(COALESCE(PROSPECT_SEGMENT_TYPE,'ALL')) || '|' || UPPER(COALESCE(NETWORK,'')) || '|' ||
+--        UPPER(COALESCE(MLA_FLAG,'')) || '|' || UPPER(COALESCE(RESPONSE_MODEL_TYPE,'')) || '|' ||
+--        UPPER(COALESCE(RISK_SCORE_TYPE,'')) AS NEW_KEY,
+--        COUNT(*) AS SEGMENT_COUNT, ARRAY_AGG(SEGMENT_NAME) AS SEGMENT_NAMES
+-- FROM DM_PADM_SEGMENT_1
+-- WHERE ACTIVE_FLAG = TRUE
+-- GROUP BY NEW_KEY
+-- HAVING COUNT(*) > 1;
+--
+-- 2) Once the above returns no rows (or any it returns are reviewed and accepted), recompute
+--    SEGMENT_KEY for every existing segment under the widened formula:
+UPDATE DM_PADM_SEGMENT_1
+SET SEGMENT_KEY =
+    UPPER(COALESCE(SOURCE_NAME,'')) || '|' || UPPER(SCORE_TYPE) || '|' || SCORE_MIN || '|' || SCORE_MAX || '|' ||
+    UPPER(COALESCE(PROSPECT_SEGMENT_TYPE,'ALL')) || '|' || UPPER(COALESCE(NETWORK,'')) || '|' ||
+    UPPER(COALESCE(MLA_FLAG,'')) || '|' || UPPER(COALESCE(RESPONSE_MODEL_TYPE,'')) || '|' ||
+    UPPER(COALESCE(RISK_SCORE_TYPE,''));
+
 ALTER TABLE DM_PADM_CAMPAIGN_SEGMENT_1 ADD COLUMN IF NOT EXISTS CAMPAIGN_SEGMENT_KEY VARCHAR;
 
 UPDATE DM_PADM_CAMPAIGN_SEGMENT_1

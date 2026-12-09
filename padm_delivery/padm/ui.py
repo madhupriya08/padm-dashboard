@@ -1,4 +1,5 @@
 import colorsys
+import datetime as dt
 import math
 import re
 import time
@@ -12,6 +13,8 @@ from padm.db import ProcedureError, clear_read_cache
 from padm.formulas import pivot_grid
 
 CAMPAIGN_KEY = "campaign_id"
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+          "October", "November", "December"]
 # Sourced from repository.CAMPAIGN_TYPE_LABELS rather than a second copy -- a separate dict here is
 # exactly how Multiple Account went missing from the Campaign tab's own UI (see campaign_creation.py).
 TYPE_LABELS = {**repository.CAMPAIGN_TYPE_LABELS, "MAIN": "PRIMARY (MAIN)"}
@@ -104,15 +107,7 @@ def style_status_column(frame, status_col="STATUS", source_col=None):
     return frame.style.apply(row_style, axis=1)
 
 
-def campaign_context(session):
-    campaign_id = st.session_state.get(CAMPAIGN_KEY)
-    if not campaign_id:
-        return None
-    header = repository.campaign_header(session, campaign_id)
-    if header.empty:
-        st.session_state.pop(CAMPAIGN_KEY, None)
-        return None
-    row = header.iloc[0]
+def _campaign_dict(campaign_id, row):
     return {
         "id": campaign_id,
         "name": row["CAMPAIGN_DISPLAY_NAME"],
@@ -127,6 +122,66 @@ def campaign_context(session):
         "locked": row["STATUS"] == repository.READ_ONLY_STATUS,
         "activated": row["STATUS"] != "NEW",
     }
+
+
+def campaign_context(session):
+    campaign_id = st.session_state.get(CAMPAIGN_KEY)
+    if not campaign_id:
+        return None
+    header = repository.campaign_header(session, campaign_id)
+    if header.empty:
+        st.session_state.pop(CAMPAIGN_KEY, None)
+        return None
+    return _campaign_dict(campaign_id, header.iloc[0])
+
+
+def pick_campaign(session, scope, exclude_types=None, exclude_reason=None, need_activation=True,
+                   default_to_active=True):
+    """Like require_campaign(), but lets the caller browse ANY reporting month/year and (when more
+    than one campaign type exists for it) campaign type, instead of being pinned to whichever
+    campaign is "active" in session state -- e.g. so Create Segment or Signature Page can be
+    pointed at a past month's campaign without having to switch the active campaign on the
+    Campaign tab first. Returns the same dict shape as require_campaign()/campaign_context()."""
+    default_month = dt.date.today().replace(day=1)
+    if default_to_active:
+        active_id = st.session_state.get(CAMPAIGN_KEY)
+        if active_id:
+            active_header = repository.campaign_header(session, active_id)
+            if not active_header.empty:
+                default_month = active_header.iloc[0]["REPORTING_MONTH"]
+
+    c1, c2 = st.columns(2)
+    month = c1.selectbox("Month", range(1, 13), index=default_month.month - 1,
+                         format_func=lambda m: MONTHS[m - 1], key=f"{scope}_pick_month")
+    years = list(range(default_month.year - 3, default_month.year + 2))
+    year = c2.selectbox("Year", years, index=years.index(default_month.year), key=f"{scope}_pick_year")
+    reporting_month = dt.date(year, month, 1)
+
+    found = repository.campaigns_for_month(session, reporting_month)
+    if exclude_types and not found.empty:
+        found = found[~found["CAMPAIGN_TYPE"].isin(exclude_types)]
+    if found.empty:
+        st.info(f"No eligible campaign exists for {MONTHS[month - 1]} {year} yet -- "
+                "create one on the Campaign tab.", icon=":material/info:")
+        return None
+
+    types = found["CAMPAIGN_TYPE"].tolist()
+    if len(types) > 1:
+        campaign_type = st.selectbox("Campaign Type", types, format_func=lambda t: TYPE_LABELS.get(t, t),
+                                      key=f"{scope}_pick_type")
+    else:
+        campaign_type = types[0]
+    campaign_id = found[found["CAMPAIGN_TYPE"] == campaign_type].iloc[0]["CAMPAIGN_ID"]
+
+    header = repository.campaign_header(session, campaign_id)
+    if header.empty:
+        return None
+    campaign = _campaign_dict(campaign_id, header.iloc[0])
+    header_bar(campaign)
+    if need_activation and not campaign["activated"]:
+        st.warning("This campaign is NEW: activate it on the Campaign tab to snapshot its ACM offers.")
+        return None
+    return campaign
 
 
 def _mail_date(campaign):
