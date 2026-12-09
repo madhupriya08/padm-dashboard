@@ -52,5 +52,34 @@ located — not part of the original 13-file deploy sequence above.
 | `segment_discovery_staging.sql` | `DM_PADM_SEGMENT_DISCOVERY_STAGE` — the staging table `discover_segments()` (`padm/repository/segment.py`) now stages every mailfile candidate into before promoting only `NEW_SEGMENT`-status rows into `DM_PADM_SEGMENT_1`, replacing the old direct `MERGE`. `AMBIGUOUS_MATCH`/`INVALID_DEFINITION` rows are never auto-promoted and surface in a review expander on the Create Segment tab. | Yes |
 | `print_vendor_rule.sql` | `DM_PADM_PRINT_VENDOR` lookup table (seeded with the 4 vendor IDs that used to be hardcoded inline in `views_signature_page.sql`) + `VW_PADM_PRINT_VENDOR_CURRENT`. Run this **before** re-running `views_signature_page.sql`, which now looks up `PRINT_VENDOR` from this table instead of a hardcoded `CASE`. See `docs/SQL_VALIDATION_QUERIES.md` query 14 for finding any vendor ID not yet in this table. | Yes |
 
+## Object index — every table/view this folder creates, and which file to look in
+
+Base tables that already existed live in Snowflake before this folder (created directly in
+Snowsight, no DDL in this repo) are **not** listed here — their DDL is in
+`docs/PADM_ARCHITECTURE_REFERENCE.md` instead. This index is only what the files in this folder
+themselves create or replace.
+
+| Object | File |
+|---|---|
+| `DM_PADM_ASSUMPTION_DEFINITION`, `DM_PADM_DASHBOARD_ACCESS`, `DM_PADM_MAILFILE_CELL`, `DM_PADM_PROSPECT_TYPE_RULE` | `reference_and_lookup_tables.sql` |
+| `VW_PADM_CAMPAIGN_ASSUMPTION_CURRENT`, `VW_PADM_SEGMENT_ASSUMPTION_CURRENT`, `VW_PADM_EFFECTIVE_ASSUMPTION` | `views_assumptions.sql` |
+| `VW_PADM_ACM_CAMPAIGN_CANDIDATE`, `VW_PADM_CAMPAIGN_OFFER_CURRENT`, `VW_PADM_SELECTION_CURRENT`, `VW_PADM_CDE_GRID_CURRENT` (original — superseded, see below) | `views_campaign_offer_and_acm_source.sql` |
+| `DM_PADM_EMS_RATE_VERSION`, `VW_PADM_SEGMENT_CALCULATION_CURRENT` | `ems_rate_table_and_segment_calculation_view.sql` |
+| `VW_PADM_SIGNATURE_PAGE_ALL`, `VW_PADM_SIGNATURE_PAGE_LIVE`, `VW_PADM_SEGMENT_DROPDOWN_60D` | `views_signature_page.sql` |
+| `VW_PADM_SEGMENT_SOURCE_CANDIDATE` | `segment_source_candidate_view.sql` |
+| `DM_PADM_PRE_SIGNATURE_DETAIL` | `pre_signature_detail_table.sql` |
+| `VW_PADM_LIFT_TIER_RULE_CURRENT` (+ seeds `DM_PADM_SCORE_RANGE_RULE_1`, which already existed) | `score_range_lift_tier.sql` |
+| `DM_PADM_ACM_REFRESH`, `DM_PADM_ACM_REFRESH_CHANGE`, `VW_PADM_ACM_REFRESH_LATEST` | `acm_refresh_history.sql` |
+| `DM_PADM_UNDERWRITING_FLAG_RULE`, `VW_PADM_UNDERWRITING_FLAG_RULE_CURRENT` (structure only, no seed data) | `underwriting_flag_rule.sql` |
+| `DM_PADM_CDE_UPLOAD_BATCH`, `DM_PADM_CDE_UPLOAD_SHEET`, `DM_PADM_CDE_RAW_ROW`, `DM_PADM_CDE_DETAIL_STAGE`, `DM_PADM_CDE_MATRIX_STAGE`, `DM_PADM_CDE_ROUTE_STAGE`, `DM_PADM_CDE_SEGMENT_ROUTE`, `DM_PADM_SEGMENT_CDE_VALUE`, `VW_PADM_SEGMENT_CDE_CURRENT`, `VW_PADM_CDE_GRID_CURRENT` (**current/superseding** definition) | `cde_dynamic_upload_objects.sql` |
+| `DM_PADM_SEGMENT_DISCOVERY_STAGE` | `segment_discovery_staging.sql` |
+| `DM_PADM_PRINT_VENDOR`, `VW_PADM_PRINT_VENDOR_CURRENT` | `print_vendor_rule.sql` |
+
+`VW_PADM_CDE_GRID_CURRENT` is defined twice on purpose — once in `views_campaign_offer_and_acm_source.sql`
+(deploy-order file 5, legacy-only logic) and again in `cde_dynamic_upload_objects.sql` (a later
+addition, `CREATE OR REPLACE`, dynamic-CDE-aware). Whichever ran **last** is what's live; run the
+"Later additions" files after the original 13, in the order listed in that table, so the final
+state is the dynamic-aware one.
+
 Full detail, kept up to date as a living doc: the Functional Specification doc —
 https://claude.ai/artifact/EYMdLmed3ceKpaKrQUxuc4
