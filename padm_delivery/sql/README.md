@@ -49,6 +49,7 @@ located — not part of the original 13-file deploy sequence above.
 | `acm_refresh_history.sql` | `DM_PADM_ACM_REFRESH` / `DM_PADM_ACM_REFRESH_CHANGE` (per-Reprocess-run history, with row-level OFFER_ADDED/REMOVED/COLUMN_CHANGED detail) + `VW_PADM_ACM_REFRESH_LATEST`. | Yes |
 | `underwriting_flag_rule.sql` | `DM_PADM_UNDERWRITING_FLAG_RULE` table + `VW_PADM_UNDERWRITING_FLAG_RULE_CURRENT` view. **Structure only — the ~800-row seed data was not transcribed from screenshots and still needs to come from a real export.** | Yes (table/view DDL only) |
 | `cde_dynamic_upload_objects.sql` | The 9 new dynamic CDE upload staging/current objects (spec tabs 19-25), plus the `DM_PADM_SEGMENT_1.CDE_MATRIX_KEY` column/backfill and 4 new columns on `DM_PADM_CDE_UPLOAD_BATCH` tying a batch to a campaign/assumption version. Creates objects only — no upload/parse/pivot logic yet (still blocked on a real sample file, see CLAUDE.md section 5). | Yes |
+| `segment_discovery_staging.sql` | `DM_PADM_SEGMENT_DISCOVERY_STAGE` — the staging table `discover_segments()` (`padm/repository/segment.py`) now stages every mailfile candidate into before promoting only `NEW_SEGMENT`-status rows into `DM_PADM_SEGMENT_1`, replacing the old direct `MERGE`. `AMBIGUOUS_MATCH`/`INVALID_DEFINITION` rows are never auto-promoted and surface in a review expander on the Create Segment tab. | Yes |
 
 Full detail, kept up to date as a living doc: the Functional Specification doc —
 https://claude.ai/artifact/EYMdLmed3ceKpaKrQUxuc4

@@ -177,7 +177,7 @@ def _create_form(session, campaign, offers, allocations, dropdowns):
                           f"Segment {name} created with {len(selected)} offer(s).")
 
 
-def _reuse_previous(session, campaign, segments):
+def _reuse_previous(session, campaign, offers, allocations, segments):
     prior_segments = repository.previous_campaign_segments(session, campaign["id"])
     if prior_segments is None:
         return
@@ -187,22 +187,34 @@ def _reuse_previous(session, campaign, segments):
         if carry.empty:
             st.caption("Every segment from this campaign's predecessor is already on this campaign.")
             return
-        st.caption("These were on the immediately preceding campaign of the same type. Reuse as-is "
-                   "below, change a segment's optional fields/offers after reusing it (Edit, below), "
-                   "or create a new segment instead via the form above.")
-        st.dataframe(carry[["SEGMENT_NAME", "SOURCE_NAME", "SCORE_TYPE", "SCORE_MIN", "SCORE_MAX",
-                             "PROSPECT_SEGMENT_TYPE", "NETWORK", "OFFER_COUNT"]], hide_index=True)
+        st.caption("These were on the immediately preceding campaign of the same type. Offers are "
+                   "matched to this campaign by Reservation Code and pre-selected below -- review, "
+                   "add or remove before reusing (an unmatched prior offer or an offer new to this "
+                   "campaign is never auto-selected). Change a segment's optional fields after "
+                   "reusing it via Edit below, or create a new segment instead via the form above.")
+        offer_ids = set(offers["CAMPAIGN_OFFER_ID"])
+        label = _offer_label(offers, allocations)
+        chosen = {}
+        for _, seg in carry.iterrows():
+            segment_id = seg["SEGMENT_ID"]
+            suggested = [o for o in repository.suggested_offers(session, campaign["id"], segment_id) if o in offer_ids]
+            with st.container(border=True):
+                st.markdown(f"**{seg['SEGMENT_NAME']}** -- {int(seg['OFFER_COUNT'])} offer(s) on predecessor campaign")
+                chosen[segment_id] = st.multiselect(
+                    "Offers to carry forward", offers["CAMPAIGN_OFFER_ID"].tolist(), default=suggested,
+                    format_func=label, key=f"cs_reuse_prev_offers_{segment_id}", disabled=campaign["locked"],
+                )
         reason = ui.reason_input("cs_reuse_prev_reason", disabled=campaign["locked"])
-        if st.button(f"Reuse ALL {len(carry)} segment(s) from last campaign", icon=":material/history:",
+        if st.button(f"Reuse {len(carry)} segment(s) with selected offers", icon=":material/history:",
                       disabled=campaign["locked"], key="cs_reuse_prev_btn"):
             if ui.require_reason(reason):
-                ui.run_action(SCOPE, lambda: repository.reuse_all_segments(
-                    session, campaign["id"], carry["SEGMENT_ID"].tolist(), reason.strip()),
-                    lambda n: f"{n} segment(s) carried forward from last campaign. Allocate offers to each via Edit below.")
+                ui.run_action(SCOPE, lambda: repository.reuse_segments_with_offers(
+                    session, campaign["id"], chosen, reason.strip()),
+                    lambda n: f"{n} segment(s) carried forward from last campaign, offers pre-matched by Reservation Code.")
 
 
 def _reuse_any(session, campaign, offers, allocations, segments):
-    _reuse_previous(session, campaign, segments)
+    _reuse_previous(session, campaign, offers, allocations, segments)
     master = repository.segments_master(session)
     candidates = master[~master["SEGMENT_ID"].isin(segments["SEGMENT_ID"])]
     with st.expander("Reuse an existing governed segment"):
@@ -295,12 +307,33 @@ def render(session):
                "(DM_PADM_SCORE_RANGE_RULE_1, DM_PADM_POPULATION_GROUP_RULE).")
     with st.container(horizontal=True, vertical_alignment="center"):
         if st.button("Sync governed segments from source", icon=":material/sync:",
-                      help="Insert-only: adds any new segment found in VW_PADM_SEGMENT_SOURCE_CANDIDATE "
-                           "(real ACM mailfile history) that doesn't already exist here. Never touches "
-                           "or overwrites an existing segment's fields.", key="cs_discover"):
-            ui.run_action(SCOPE, lambda: repository.discover_segments(session),
-                          lambda n: f"{n} new governed segment(s) added from source." if n else
-                                    "No new segments found -- everything in source already exists here.")
+                      help="Stages every candidate from VW_PADM_SEGMENT_SOURCE_CANDIDATE (real ACM "
+                           "mailfile history) into DM_PADM_SEGMENT_DISCOVERY_STAGE first. Only genuinely "
+                           "new, unambiguous candidates get promoted into the governed master -- an "
+                           "existing segment's fields are never touched, and anything ambiguous or "
+                           "missing a required field is held for review below, not silently dropped.",
+                      key="cs_discover"):
+            def _message(result):
+                _, counts = result
+                new, existing, ambiguous, invalid = (counts.get(s, 0) for s in
+                    ("NEW_SEGMENT", "EXACT_EXISTING_MATCH", "AMBIGUOUS_MATCH", "INVALID_DEFINITION"))
+                parts = [f"{new} new governed segment(s) added" if new else "No new segments to add"]
+                if existing:
+                    parts.append(f"{existing} already governed")
+                if ambiguous or invalid:
+                    parts.append(f"{ambiguous + invalid} held for review below (see expander)")
+                return ". ".join(parts) + "."
+            ui.run_action(SCOPE, lambda: repository.discover_segments(session), _message,
+                          on_success=lambda result: st.session_state.__setitem__("cs_last_discovery_batch", result[0]))
+    batch_id = st.session_state.get("cs_last_discovery_batch")
+    if batch_id:
+        issues = repository.discovery_batch_issues(session, batch_id)
+        if not issues.empty:
+            with st.expander(f"{len(issues)} row(s) from the last sync need review (ambiguous or invalid)",
+                              expanded=True):
+                st.caption("These were staged but deliberately NOT added to the governed segment list. "
+                           "Fix the source data and sync again, or create the segment manually above.")
+                st.dataframe(issues, hide_index=True)
     offers = repository.campaign_offers(session, campaign["id"])
     allocations = repository.offer_segment_allocations(session, campaign["id"])
     dropdowns = repository.dropdown_values(session)

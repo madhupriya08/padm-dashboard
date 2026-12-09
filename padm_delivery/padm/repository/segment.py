@@ -69,48 +69,132 @@ def find_segment(session, score_type, score_min, score_max, source_name, prospec
 
 
 def discover_segments(session):
-    rows = exec_sql(
+    """Mailfile-driven segment discovery, staged before promotion -- never a direct MERGE into the
+    governed master. Every candidate row from VW_PADM_SEGMENT_SOURCE_CANDIDATE is first written to
+    DM_PADM_SEGMENT_DISCOVERY_STAGE with a MATCH_STATUS:
+      - INVALID_DEFINITION: missing a required identity field -- never promoted.
+      - AMBIGUOUS_MATCH: source data has more than one distinct segment name under the same
+        identity key -- never promoted automatically, needs a human look.
+      - EXACT_EXISTING_MATCH: already a governed segment -- nothing to do.
+      - NEW_SEGMENT: the only status that gets inserted into DM_PADM_SEGMENT_1, insert-only (an
+        existing segment's fields are never touched by this).
+    Returns (batch_id, {status: count}) so the caller can show counts and let the user review the
+    batch's non-NEW_SEGMENT rows via discovery_batch_issues()."""
+    batch_id = str(uuid.uuid4())
+    with transaction(session):
+        exec_sql(
+            session,
+            f"""
+            INSERT INTO {SCHEMA}.DM_PADM_SEGMENT_DISCOVERY_STAGE
+                (SEGMENT_DISCOVERY_ID, DISCOVERY_BATCH_ID, SEGMENT_NAME, SOURCE_NAME, SCORE_TYPE,
+                 SCORE_MIN, SCORE_MAX, PROSPECT_SEGMENT_TYPE, ANNUAL_FEE, NETWORK, MLA_FLAG,
+                 RESPONSE_MODEL_TYPE, RISK_SCORE_TYPE, MAIL_REMAIL, SEGMENT_KEY, NAME_VARIANT_COUNT)
+            WITH KEYED AS (
+                SELECT SUGGESTED_SEGMENT_NAME AS SEGMENT_NAME, SOURCE AS SOURCE_NAME,
+                       BUREAU_SCORE_TYPE AS SCORE_TYPE, SCORE_MIN, SCORE_MAX,
+                       COALESCE(PROSPECT_SEGMENT_TYPE, 'ALL') AS PROSPECT_SEGMENT_TYPE,
+                       ANNUAL_FEE, NETWORK, MLA_FLAG, RESPONSE_MODEL_TYPE, RISK_SCORE_TYPE, MAIL_REMAIL,
+                       LAST_MAIL_DATE, SOURCE_RECORD_COUNT,
+                       -- Must match segment_key() in this file field-for-field -- a mailfile-synced
+                       -- segment and a manually-created one with identical fields need the same key.
+                       UPPER(COALESCE(SOURCE, '')) || '|' || UPPER(COALESCE(BUREAU_SCORE_TYPE, '')) || '|' ||
+                       COALESCE(TO_VARCHAR(SCORE_MIN), '') || '|' || COALESCE(TO_VARCHAR(SCORE_MAX), '') || '|' ||
+                       UPPER(COALESCE(PROSPECT_SEGMENT_TYPE, 'ALL')) || '|' || UPPER(COALESCE(NETWORK, '')) || '|' ||
+                       UPPER(COALESCE(MLA_FLAG, '')) || '|' || UPPER(COALESCE(RESPONSE_MODEL_TYPE, '')) || '|' ||
+                       UPPER(COALESCE(RISK_SCORE_TYPE, '')) AS SEGMENT_KEY
+                FROM {SCHEMA}.VW_PADM_SEGMENT_SOURCE_CANDIDATE
+            )
+            SELECT UUID_STRING(), %(b)s, SEGMENT_NAME, SOURCE_NAME, SCORE_TYPE, SCORE_MIN, SCORE_MAX,
+                   PROSPECT_SEGMENT_TYPE, ANNUAL_FEE, NETWORK, MLA_FLAG, RESPONSE_MODEL_TYPE,
+                   RISK_SCORE_TYPE, MAIL_REMAIL, SEGMENT_KEY,
+                   COUNT(DISTINCT SEGMENT_NAME) OVER (PARTITION BY SEGMENT_KEY) AS NAME_VARIANT_COUNT
+            FROM KEYED
+            -- One staged row per identity key (not per the original 4 fields) -- otherwise two
+            -- genuinely different segments that only differ in, say, Prospect Type would collapse
+            -- into one candidate row here and the other would never get staged.
+            QUALIFY ROW_NUMBER() OVER (
+                PARTITION BY SEGMENT_KEY ORDER BY LAST_MAIL_DATE DESC, SOURCE_RECORD_COUNT DESC
+            ) = 1
+            """,
+            {"b": batch_id},
+        )
+        exec_sql(
+            session,
+            f"""
+            UPDATE {SCHEMA}.DM_PADM_SEGMENT_DISCOVERY_STAGE AS T
+            SET MATCH_STATUS = CASE
+                    WHEN T.SOURCE_NAME IS NULL OR T.SCORE_TYPE IS NULL
+                         OR T.SCORE_MIN IS NULL OR T.SCORE_MAX IS NULL THEN 'INVALID_DEFINITION'
+                    WHEN T.NAME_VARIANT_COUNT > 1 THEN 'AMBIGUOUS_MATCH'
+                    WHEN EXISTS (SELECT 1 FROM {SCHEMA}.DM_PADM_SEGMENT_1 S
+                                 WHERE S.ACTIVE_FLAG = TRUE AND S.SEGMENT_KEY = T.SEGMENT_KEY)
+                        THEN 'EXACT_EXISTING_MATCH'
+                    ELSE 'NEW_SEGMENT'
+                END,
+                MATCH_STATUS_REASON = CASE
+                    WHEN T.SOURCE_NAME IS NULL OR T.SCORE_TYPE IS NULL
+                         OR T.SCORE_MIN IS NULL OR T.SCORE_MAX IS NULL
+                        THEN 'Missing a required identity field (Source Bureau/Score Type/Score Min/Score Max).'
+                    WHEN T.NAME_VARIANT_COUNT > 1
+                        THEN 'Source data has more than one segment name under this identity key -- review before promoting.'
+                    ELSE NULL
+                END,
+                MATCHED_SEGMENT_ID = (SELECT S.SEGMENT_ID FROM {SCHEMA}.DM_PADM_SEGMENT_1 S
+                                       WHERE S.ACTIVE_FLAG = TRUE AND S.SEGMENT_KEY = T.SEGMENT_KEY LIMIT 1)
+            WHERE T.DISCOVERY_BATCH_ID = %(b)s
+            """,
+            {"b": batch_id},
+        )
+        exec_sql(
+            session,
+            f"""
+            INSERT INTO {SCHEMA}.DM_PADM_SEGMENT_1 (
+                SEGMENT_ID, SEGMENT_NAME, SOURCE_NAME, SCORE_TYPE, SCORE_MIN, SCORE_MAX,
+                PROSPECT_SEGMENT_TYPE, ANNUAL_FEE, NETWORK, MLA_FLAG, RESPONSE_MODEL_TYPE,
+                RISK_SCORE_TYPE, MAIL_REMAIL, SEGMENT_KEY, ACTIVE_FLAG, VALID_FROM, ROW_VERSION
+            )
+            SELECT UUID_STRING(), SEGMENT_NAME, SOURCE_NAME, SCORE_TYPE, SCORE_MIN, SCORE_MAX,
+                   PROSPECT_SEGMENT_TYPE, ANNUAL_FEE, NETWORK, MLA_FLAG, RESPONSE_MODEL_TYPE,
+                   RISK_SCORE_TYPE, MAIL_REMAIL, SEGMENT_KEY, TRUE, CURRENT_DATE(), 1
+            FROM {SCHEMA}.DM_PADM_SEGMENT_DISCOVERY_STAGE
+            WHERE DISCOVERY_BATCH_ID = %(b)s AND MATCH_STATUS = 'NEW_SEGMENT'
+            """,
+            {"b": batch_id},
+        )
+        exec_sql(
+            session,
+            f"""
+            UPDATE {SCHEMA}.DM_PADM_SEGMENT_DISCOVERY_STAGE
+            SET PROMOTED_FLAG = TRUE
+            WHERE DISCOVERY_BATCH_ID = %(b)s AND MATCH_STATUS = 'NEW_SEGMENT'
+            """,
+            {"b": batch_id},
+        )
+    counts = df(
         session,
         f"""
-        MERGE INTO {SCHEMA}.DM_PADM_SEGMENT_1 AS T
-        USING (
-            SELECT SUGGESTED_SEGMENT_NAME AS SEGMENT_NAME, SOURCE AS SOURCE_NAME,
-                   BUREAU_SCORE_TYPE AS SCORE_TYPE, SCORE_MIN, SCORE_MAX,
-                   COALESCE(PROSPECT_SEGMENT_TYPE, 'ALL') AS PROSPECT_SEGMENT_TYPE,
-                   ANNUAL_FEE, NETWORK, MLA_FLAG, RESPONSE_MODEL_TYPE, RISK_SCORE_TYPE, MAIL_REMAIL,
-                   -- Must match segment_key() in this file field-for-field (same order, same
-                   -- "missing becomes empty string, not NULL" rule) -- a mailfile-synced segment
-                   -- and a manually-created one with identical fields need the same key, and
-                   -- Snowflake's || turns the WHOLE expression NULL the moment any one part is
-                   -- NULL, so every optional part here is COALESCE-guarded.
-                   UPPER(SOURCE) || '|' || UPPER(BUREAU_SCORE_TYPE) || '|' || SCORE_MIN || '|' || SCORE_MAX || '|' ||
-                   UPPER(COALESCE(PROSPECT_SEGMENT_TYPE, 'ALL')) || '|' || UPPER(COALESCE(NETWORK, '')) || '|' ||
-                   UPPER(COALESCE(MLA_FLAG, '')) || '|' || UPPER(COALESCE(RESPONSE_MODEL_TYPE, '')) || '|' ||
-                   UPPER(COALESCE(RISK_SCORE_TYPE, '')) AS SEGMENT_KEY
-            FROM {SCHEMA}.VW_PADM_SEGMENT_SOURCE_CANDIDATE
-            WHERE SCORE_MIN IS NOT NULL AND SCORE_MAX IS NOT NULL AND SOURCE IS NOT NULL
-              AND BUREAU_SCORE_TYPE IS NOT NULL
-            -- Partitioned by the full widened key (not just the original 4 fields) -- otherwise two
-            -- genuinely different segments that only differ in, say, Prospect Type would collapse
-            -- into one candidate row here and the other would never get synced.
-            QUALIFY ROW_NUMBER() OVER (
-                PARTITION BY SEGMENT_KEY
-                ORDER BY LAST_MAIL_DATE DESC, SOURCE_RECORD_COUNT DESC
-            ) = 1
-        ) AS S
-        ON T.SEGMENT_KEY = S.SEGMENT_KEY
-        WHEN NOT MATCHED THEN INSERT (
-            SEGMENT_ID, SEGMENT_NAME, SOURCE_NAME, SCORE_TYPE, SCORE_MIN, SCORE_MAX,
-            PROSPECT_SEGMENT_TYPE, ANNUAL_FEE, NETWORK, MLA_FLAG, RESPONSE_MODEL_TYPE,
-            RISK_SCORE_TYPE, MAIL_REMAIL, SEGMENT_KEY, ACTIVE_FLAG, VALID_FROM, ROW_VERSION
-        ) VALUES (
-            UUID_STRING(), S.SEGMENT_NAME, S.SOURCE_NAME, S.SCORE_TYPE, S.SCORE_MIN, S.SCORE_MAX,
-            S.PROSPECT_SEGMENT_TYPE, S.ANNUAL_FEE, S.NETWORK, S.MLA_FLAG, S.RESPONSE_MODEL_TYPE,
-            S.RISK_SCORE_TYPE, S.MAIL_REMAIL, S.SEGMENT_KEY, TRUE, CURRENT_DATE(), 1
-        )
+        SELECT MATCH_STATUS, COUNT(*) AS N FROM {SCHEMA}.DM_PADM_SEGMENT_DISCOVERY_STAGE
+        WHERE DISCOVERY_BATCH_ID = %(b)s GROUP BY MATCH_STATUS
         """,
+        {"b": batch_id},
     )
-    return rows_affected(rows, "inserted")
+    return batch_id, {row["MATCH_STATUS"]: int(row["N"]) for _, row in counts.iterrows()}
+
+
+def discovery_batch_issues(session, batch_id):
+    """AMBIGUOUS_MATCH / INVALID_DEFINITION rows from a discover_segments() batch -- the rows that
+    were deliberately NOT promoted into DM_PADM_SEGMENT_1 and need a human look."""
+    return df(
+        session,
+        f"""
+        SELECT MATCH_STATUS, MATCH_STATUS_REASON, SEGMENT_NAME, SOURCE_NAME, SCORE_TYPE, SCORE_MIN,
+               SCORE_MAX, PROSPECT_SEGMENT_TYPE, NETWORK, MLA_FLAG, RESPONSE_MODEL_TYPE, RISK_SCORE_TYPE
+        FROM {SCHEMA}.DM_PADM_SEGMENT_DISCOVERY_STAGE
+        WHERE DISCOVERY_BATCH_ID = %(b)s AND MATCH_STATUS IN ('AMBIGUOUS_MATCH', 'INVALID_DEFINITION')
+        ORDER BY MATCH_STATUS, SEGMENT_NAME
+        """,
+        {"b": batch_id},
+    )
 
 
 def previous_campaign_segments(session, campaign_id):
@@ -317,6 +401,25 @@ def reuse_all_segments(session, campaign_id, segment_ids, reason):
             _change_event(session, campaign_id, "CAMPAIGN_SEGMENT", segment_id, "REUSED", None,
                           {"SEGMENT_ID": segment_id}, reason)
     return len(segment_ids)
+
+
+def reuse_segments_with_offers(session, campaign_id, segment_offer_map, reason):
+    """Like reuse_all_segments(), but also carries forward each segment's offer allocation in the
+    same transaction. segment_offer_map is {segment_id: [offer_ids]} -- the UI pre-selects each
+    segment's offers by matching the predecessor campaign's OFFER_RESERVATION_CODE
+    (suggested_offers()), but the final list here is whatever the user actually confirmed, so an
+    unmatched or dropped offer is never silently carried and a newly added one is never silently
+    skipped."""
+    _assert_editable(session, campaign_id)
+    if not segment_offer_map:
+        return 0
+    with transaction(session):
+        for segment_id, offer_ids in segment_offer_map.items():
+            _ensure_campaign_segment(session, campaign_id, segment_id, reason, "BULK_REUSE")
+            _change_event(session, campaign_id, "CAMPAIGN_SEGMENT", segment_id, "REUSED", None,
+                          {"SEGMENT_ID": segment_id, "OFFERS": list(offer_ids)}, reason)
+            _insert_allocations(session, campaign_id, segment_id, list(offer_ids), reason, "BULK_REUSE")
+    return len(segment_offer_map)
 
 
 def edit_segment(session, campaign_id, segment_id, expected_row_version, changes, reason):
