@@ -40,24 +40,50 @@ html, body, [class*="css"] { font-family: 'Inter', -apple-system, BlinkMacSystem
 
 .stApp { background: radial-gradient(circle at 10% 0%, #f3f8fb 0%, #eef3f8 45%, #e9eff5 100%); }
 
-.padm-brand { position: relative; overflow: hidden; padding: 1.4rem 1.7rem; border-radius: 18px;
-    margin-bottom: 1.1rem;
+@keyframes padm-shimmer { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
+@keyframes padm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+
+.padm-topbar { position: fixed; top: 0; left: 0; right: 0; height: 4px; z-index: 999999;
+    background: linear-gradient(90deg, var(--padm-glow), var(--padm-teal), var(--padm-blue),
+                var(--padm-navy), var(--padm-teal), var(--padm-glow));
+    background-size: 200% 100%; animation: padm-shimmer 6s linear infinite; }
+
+.padm-brand { position: relative; overflow: hidden; padding: 1.6rem 1.9rem; border-radius: 20px;
+    margin-bottom: 1.1rem; margin-top: 0.3rem;
     background: linear-gradient(125deg, var(--padm-navy) 0%, var(--padm-blue) 50%, var(--padm-teal) 100%);
-    box-shadow: 0 10px 30px rgba(10, 30, 60, 0.28), 0 1px 0 rgba(255,255,255,0.08) inset;
+    box-shadow: 0 14px 38px rgba(10, 30, 60, 0.32), 0 1px 0 rgba(255,255,255,0.1) inset;
+    border: 1px solid rgba(79,209,197,0.35);
     color: #fff; }
 .padm-brand::before { content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(circle at 85% -10%, rgba(79,209,197,0.35), transparent 55%),
-                radial-gradient(circle at 100% 120%, rgba(255,255,255,0.10), transparent 50%); }
-.padm-brand h1 { margin: 0; font-size: 1.7rem; font-weight: 800; color: #fff; letter-spacing: 0.2px;
-    text-shadow: 0 1px 3px rgba(0,0,0,0.2); position: relative; }
-.padm-brand .sub { opacity: 0.88; font-size: 0.94rem; margin-top: 0.25rem; position: relative; }
-.padm-steps { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 1rem; position: relative; }
+    background: radial-gradient(circle at 85% -10%, rgba(79,209,197,0.4), transparent 55%),
+                radial-gradient(circle at 100% 120%, rgba(255,255,255,0.12), transparent 50%); }
+.padm-brand::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+    background: linear-gradient(90deg, var(--padm-glow), transparent 70%); opacity: 0.8; }
+.padm-brand-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    flex-wrap: wrap; position: relative; }
+.padm-brand-title { display: flex; align-items: center; gap: 0.7rem; }
+.padm-brand-icon { display: inline-flex; align-items: center; justify-content: center;
+    width: 2.6rem; height: 2.6rem; border-radius: 12px; font-size: 1.35rem;
+    background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.3);
+    box-shadow: 0 0 0 1px rgba(79,209,197,0.25), 0 4px 14px rgba(0,0,0,0.18); }
+.padm-brand h1 { margin: 0; font-size: 1.85rem; font-weight: 800; letter-spacing: 0.2px;
+    background: linear-gradient(90deg, #ffffff 0%, #cdf7f1 60%, var(--padm-glow) 100%);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.15); position: relative; }
+.padm-brand .sub { opacity: 0.9; font-size: 0.95rem; margin-top: 0.3rem; position: relative; }
+.padm-live-pill { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.74rem;
+    font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #eafffb;
+    background: rgba(79,209,197,0.16); border: 1px solid rgba(79,209,197,0.5);
+    border-radius: 999px; padding: 0.3rem 0.75rem 0.3rem 0.6rem; white-space: nowrap; }
+.padm-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--padm-glow);
+    box-shadow: 0 0 8px var(--padm-glow); animation: padm-pulse 1.6s ease-in-out infinite; }
+.padm-steps { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 1.1rem; position: relative; }
 .padm-step { background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.22);
     border-radius: 999px; padding: 0.35rem 0.85rem; font-size: 0.82rem; color: #fff;
     backdrop-filter: blur(6px); transition: all 0.15s ease; }
-.padm-step:hover { background: rgba(255,255,255,0.22); transform: translateY(-1px);
-    box-shadow: 0 4px 10px rgba(0,0,0,0.15); }
-.padm-step b { opacity: 0.65; margin-right: 0.35rem; }
+.padm-step:hover { background: rgba(255,255,255,0.24); border-color: var(--padm-glow);
+    transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
+.padm-step b { opacity: 0.65; margin-right: 0.35rem; color: var(--padm-glow); }
 
 .padm-header-card { position: relative; background: linear-gradient(180deg, #ffffff 0%, var(--padm-teal-light) 140%);
     border: 1px solid var(--padm-border); border-radius: 16px; padding: 1.1rem 1.4rem;
@@ -70,12 +96,17 @@ html, body, [class*="css"] { font-family: 'Inter', -apple-system, BlinkMacSystem
     color: var(--padm-muted); text-transform: uppercase; }
 .padm-header-value { font-size: 1.02rem; color: var(--padm-ink); font-weight: 650; margin-top: 0.15rem; }
 
-div[data-testid="stTabs"] button[role="tab"] { border-radius: 10px 10px 0 0; transition: background 0.15s ease; }
-div[data-testid="stTabs"] button[role="tab"] p { font-weight: 600; }
-div[data-testid="stTabs"] button[role="tab"]:hover { background: rgba(14, 90, 122, 0.06); }
+div[data-testid="stTabs"] div[role="tablist"] { gap: 0.2rem; border-bottom: 1px solid var(--padm-border); }
+div[data-testid="stTabs"] button[role="tab"] { border-radius: 10px 10px 0 0; transition: all 0.15s ease;
+    padding: 0.6rem 1rem; }
+div[data-testid="stTabs"] button[role="tab"] p { font-weight: 650; font-size: 0.95rem; }
+div[data-testid="stTabs"] button[role="tab"]:hover { background: rgba(14, 90, 122, 0.08); }
 div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
-    border-bottom: 3px solid var(--padm-teal); background: linear-gradient(180deg, rgba(14,90,122,0.08), transparent); }
-div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] p { color: var(--padm-teal); }
+    border-bottom: 3px solid var(--padm-teal);
+    background: linear-gradient(180deg, rgba(14,90,122,0.12), rgba(14,90,122,0.02));
+    box-shadow: 0 -2px 10px rgba(14,90,122,0.12) inset; }
+div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] p {
+    color: var(--padm-teal); font-weight: 750; }
 
 section[data-testid="stSidebar"] { background: linear-gradient(180deg, #f4f8fa 0%, #eaf2f5 100%);
     border-right: 1px solid var(--padm-border); }
@@ -117,9 +148,18 @@ div[data-testid="stMarkdownContainer"] h3 { color: var(--padm-blue); font-weight
 def _brand_bar() -> None:
     steps = "".join(f'<span class="padm-step"><b>{i}</b>{label}</span>' for i, (label, _, _) in enumerate(TABS, start=1))
     st.markdown(
-        f"""<div class="padm-brand">
-            <h1>PADM Sign-Off Dashboard</h1>
-            <div class="sub">Direct-mail credit-card campaign sign-off — replaces the manual Excel process.</div>
+        f"""<div class="padm-topbar"></div>
+        <div class="padm-brand">
+            <div class="padm-brand-row">
+                <div class="padm-brand-title">
+                    <span class="padm-brand-icon">✓</span>
+                    <div>
+                        <h1>PADM Sign-Off Dashboard</h1>
+                        <div class="sub">Direct-mail credit-card campaign sign-off — replaces the manual Excel process.</div>
+                    </div>
+                </div>
+                <span class="padm-live-pill"><span class="padm-live-dot"></span>Live &mdash; Snowflake</span>
+            </div>
             <div class="padm-steps">{steps}</div>
         </div>""",
         unsafe_allow_html=True,
