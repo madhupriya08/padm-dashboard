@@ -70,6 +70,7 @@ def _discover_section(session):
     if not to_create:
         return
 
+    custom_names = {}
     for campaign_type in to_create:
         candidate, offers = candidates[campaign_type], offers_by_type[campaign_type]
         st.markdown(f"**{TYPE_LABELS[campaign_type]}**")
@@ -82,13 +83,10 @@ def _discover_section(session):
             c1.metric("Candidate", row["CAMPAIGN_DISPLAY_NAME"], border=True)
             c2.metric("ACM offers", f"{len(offers):,}", border=True)
             st.dataframe(offers, hide_index=True, height=250, key=f"cc_offers_{campaign_type}")
-
-    custom_name = st.text_input(
-        "Custom campaign name (optional)", key="cc_custom_name",
-        placeholder=f"Leave blank for the auto-generated name, e.g. \"{MONTHS[reporting_month.month - 1]} "
-                    f"{reporting_month.year} Main Campaign\"",
-        help="If more than one campaign type is created together, \" - <Type>\" is appended to "
-             "each name to tell them apart.")
+        default_name = f"{MONTHS[reporting_month.month - 1]} {reporting_month.year} {TYPE_LABELS[campaign_type]} Campaign"
+        custom_names[campaign_type] = st.text_input(
+            f"Custom name for {TYPE_LABELS[campaign_type]} (optional)", key=f"cc_custom_name_{campaign_type}",
+            placeholder=f"Leave blank for the auto-generated name, e.g. \"{default_name}\"")
 
     def _create():
         created = []
@@ -100,12 +98,9 @@ def _discover_section(session):
                 campaign_id = repository.discover_campaign(session, reporting_month, campaign_type)
             if campaign_id is not None:
                 created.append((campaign_type, campaign_id))
-        if custom_name.strip():
-            multi = len(created) > 1
-            for campaign_type, campaign_id in created:
-                suffix = f" - {TYPE_LABELS[campaign_type]}" if multi else ""
-                repository.rename_campaign(session, campaign_id, custom_name.strip() + suffix,
-                                            "Custom name set at creation")
+                name = custom_names[campaign_type].strip()
+                if name:
+                    repository.rename_campaign(session, campaign_id, name, "Custom name set at creation")
         return created
 
     st.subheader("Create campaign(s)")
@@ -300,7 +295,7 @@ def _status_section(session, campaign):
                        "Pre Signature Page quantities (matched by reservation code), and resets status "
                        "to DRAFT so the normal review runs again. The previous version is kept for audit.")
             preview = repository.acm_change_preview(session, campaign["id"])
-            with st.expander(f"What will change ({len(preview)} offer/field changes)" if not preview.empty
+            with st.expander(f"What will change ({len(preview)} row/field changes)" if not preview.empty
                               else "What will change (no differences found)", expanded=not preview.empty):
                 if not preview.empty:
                     st.dataframe(preview.rename(columns={
@@ -308,9 +303,8 @@ def _status_section(session, campaign):
                         "COLUMN_NAME": "Field", "BEFORE_VALUE": "Before", "AFTER_VALUE": "After",
                     }), hide_index=True)
                 else:
-                    st.caption("The live ACM source matches this campaign's current snapshot for the "
-                               "fields tracked here; Reprocess may still pick up an updated row count "
-                               "or mail-date range not shown in this field-level diff.")
+                    st.caption("The live ACM source is byte-for-byte identical to this campaign's current "
+                               "snapshot -- offer count, mail-date range, and every tracked field all match.")
             with st.container(horizontal=True, vertical_alignment="bottom"):
                 reason = ui.reason_input("cc_reprocess_reason")
                 if st.button("Reprocess", type="primary", icon=":material/sync:", key="cc_reprocess"):

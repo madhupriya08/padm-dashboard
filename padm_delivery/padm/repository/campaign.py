@@ -1,5 +1,7 @@
 import uuid
 
+import pandas as pd
+
 from padm.db import ACM, SCHEMA, ProcedureError, df, exec_sql, rows_affected, transaction
 
 from ._shared import _change_event
@@ -462,11 +464,13 @@ def activate_campaign(session, campaign_id, reason):
     )
 
 
-# Columns compared to detect a COLUMN_CHANGED ACM refresh event -- the same business-meaningful
-# fields DM_PADM_CAMPAIGN_OFFER.SOURCE_ROW_HASH is already built from, plus a few more an analyst
-# would actually want to see change (status, underwriting flag, bureau scores).
+# Columns compared to detect a COLUMN_CHANGED ACM refresh event -- the business-meaningful fields
+# DM_PADM_CAMPAIGN_OFFER.SOURCE_ROW_HASH is already built from, plus every other field ACM actually
+# carries per offer, so a real content change is never missed and reported as "no differences".
 _ACM_DIFF_COLUMNS = ("PROGRAM_CODE", "PROGRAM_VERSION_NUMBER", "OFFER_DESCRIPTION", "SOURCE_CPP",
-                     "OFFER_STATUS", "UNDERWRITING_FLAG", "CREDIT_BUREAU_SCORE", "CRS_SCORE")
+                     "OFFER_STATUS", "UNDERWRITING_FLAG", "CREDIT_BUREAU_SCORE", "CRS_SCORE",
+                     "OFFER_SEGMENT_NAME", "TEST_TYPE", "PROMO_CODE", "APPROVAL_CODE",
+                     "PROSPECT_TYPE", "PRINT_VENDOR_ID", "CREDIT_BUREAU_MODEL", "SOURCE_MAIL_DATE")
 
 
 def _acm_diff_column_blocks(old_alias, new_alias, columns=_ACM_DIFF_COLUMNS):
@@ -533,7 +537,7 @@ def _record_acm_refresh(session, campaign_id, old_source_version_id, source_vers
                %(added)s, %(removed)s, %(changed_offers)s, %(changed_columns)s, CURRENT_USER(), CURRENT_TIMESTAMP()
     """, {**binds, "added": added, "removed": removed, "changed_offers": changed_offers,
           "changed_columns": changed_columns})
-    return refresh_id
+    return refresh_id, added, removed, changed_offers, changed_columns
 
 
 def reprocess_campaign(session, campaign_id, reason):
@@ -620,8 +624,9 @@ def reprocess_campaign(session, campaign_id, reason):
                 binds,
             )
             _insert_source_snapshot(session, binds)
-            _record_acm_refresh(session, campaign_id, old_source_version_id, source_version_id,
-                                 old_version_number, next_version, reason.strip())
+            _refresh_id, _added, _removed, _changed_offers, _changed_columns = _record_acm_refresh(
+                session, campaign_id, old_source_version_id, source_version_id,
+                old_version_number, next_version, reason.strip())
 
             exec_sql(
                 session,
@@ -745,10 +750,13 @@ def reprocess_campaign(session, campaign_id, reason):
                 SELECT UUID_STRING(), %(campaign_id)s, 'CAMPAIGN_SOURCE_VERSION', %(source_version_id)s,
                        'CAMPAIGN_REPROCESSED',
                        OBJECT_CONSTRUCT('STATUS', %(old_status)s, 'SOURCE_VERSION_NUMBER', %(old_version)s),
-                       OBJECT_CONSTRUCT('STATUS', 'DRAFT', 'SOURCE_VERSION_NUMBER', %(next_version)s),
+                       OBJECT_CONSTRUCT('STATUS', 'DRAFT', 'SOURCE_VERSION_NUMBER', %(next_version)s,
+                                        'OFFERS_ADDED', %(added)s, 'OFFERS_REMOVED', %(removed)s,
+                                        'OFFERS_CHANGED', %(changed_offers)s, 'FIELD_CHANGES', %(changed_columns)s),
                        %(reason)s, CURRENT_USER(), CURRENT_TIMESTAMP()
                 """,
-                {**binds, "old_status": status, "old_version": old_version_number},
+                {**binds, "old_status": status, "old_version": old_version_number, "added": _added,
+                 "removed": _removed, "changed_offers": _changed_offers, "changed_columns": _changed_columns},
             )
 
             component_count = session.sql(
@@ -771,9 +779,15 @@ def reprocess_campaign(session, campaign_id, reason):
     except _ActivationValidationFailed:
         return campaign_id, "Reprocess validation failed. No changes were committed."
 
+    if _added == 0 and _removed == 0 and _changed_offers == 0:
+        change_summary = "no tracked offer/field differences were found in this refresh"
+    else:
+        change_summary = (f"{_added} offer(s) added, {_removed} removed, {_changed_offers} offer(s) with "
+                           f"{_changed_columns} field change(s)")
     return campaign_id, (
         f"Campaign reprocessed with the latest ACM data (source v{next_version}); status reset to DRAFT. "
-        f"Offers: {offer_count}. Review the Pre Signature Page and Signature Page before resubmitting."
+        f"Offers: {offer_count}. {change_summary.capitalize()} -- see \"ACM refresh history\" below for detail. "
+        f"Review the Pre Signature Page and Signature Page before resubmitting."
     )
 
 
@@ -798,7 +812,10 @@ def acm_change_preview(session, campaign_id):
         WITH LIVE_OFFER AS (
             SELECT S.OFFER_RESERVATION_CODE, S.PROGRAM_CODE, S.PROGRAM_VERSION_NUMBER,
                    S.OFFER_DESCRIPTION, S.SOURCE_CPP, S.SOURCE_OFFER_STATUS AS OFFER_STATUS,
-                   S.UNDERWRITING_FLAG, S.CREDIT_BUREAU_SCORE, S.CRS_SCORE
+                   S.UNDERWRITING_FLAG, S.CREDIT_BUREAU_SCORE, S.CRS_SCORE,
+                   S.ACM_SEGMENT_NAME AS OFFER_SEGMENT_NAME, S.TEST_TYPE, S.PROMO AS PROMO_CODE,
+                   S.IVR AS APPROVAL_CODE, S.PROSPECT_TYPE, S.PRINT_VENDOR_ID,
+                   S.CREDIT_BUREAU_MODEL, S.SOURCE_MAIL_DATE
             FROM {SCHEMA}.VW_PADM_ACM_OFFER_SOURCE AS S
             WHERE DATE_TRUNC('MONTH', S.SOURCE_MAIL_DATE)::DATE = %(reporting_month)s
               AND {_acm_type_filter("S.SOURCE_CAMPAIGN_GROUP_CODE")}
@@ -808,12 +825,14 @@ def acm_change_preview(session, campaign_id):
         ),
         OLD_OFFER AS (
             SELECT OFFER_RESERVATION_CODE, PROGRAM_CODE, PROGRAM_VERSION_NUMBER, OFFER_DESCRIPTION,
-                   SOURCE_CPP, OFFER_STATUS, UNDERWRITING_FLAG, CREDIT_BUREAU_SCORE, CRS_SCORE
+                   SOURCE_CPP, OFFER_STATUS, UNDERWRITING_FLAG, CREDIT_BUREAU_SCORE, CRS_SCORE,
+                   OFFER_SEGMENT_NAME, TEST_TYPE, PROMO_CODE, APPROVAL_CODE, PROSPECT_TYPE,
+                   PRINT_VENDOR_ID, CREDIT_BUREAU_MODEL, SOURCE_MAIL_DATE
             FROM {SCHEMA}.DM_PADM_CAMPAIGN_OFFER
             WHERE CAMPAIGN_ID = %(campaign_id)s AND IS_CURRENT = TRUE
         )
     """
-    return df(
+    diff = df(
         session,
         f"""
         {live_cte}
@@ -834,6 +853,27 @@ def acm_change_preview(session, campaign_id):
         """,
         binds,
     )
+    counts = df(
+        session,
+        f"""
+        {live_cte}
+        SELECT (SELECT COUNT(*) FROM OLD_OFFER) AS OLD_COUNT, (SELECT COUNT(*) FROM LIVE_OFFER) AS LIVE_COUNT,
+               (SELECT MIN(SOURCE_MAIL_DATE) FROM OLD_OFFER) AS OLD_MIN, (SELECT MAX(SOURCE_MAIL_DATE) FROM OLD_OFFER) AS OLD_MAX,
+               (SELECT MIN(SOURCE_MAIL_DATE) FROM LIVE_OFFER) AS LIVE_MIN, (SELECT MAX(SOURCE_MAIL_DATE) FROM LIVE_OFFER) AS LIVE_MAX
+        """,
+        binds,
+    ).iloc[0]
+    old_count, live_count = counts["OLD_COUNT"], counts["LIVE_COUNT"]
+    old_min, old_max, live_min, live_max = counts["OLD_MIN"], counts["OLD_MAX"], counts["LIVE_MIN"], counts["LIVE_MAX"]
+    if old_count != live_count or old_min != live_min or old_max != live_max:
+        row_summary = pd.DataFrame([{
+            "OFFER_RESERVATION_CODE": None, "CHANGE_CATEGORY": "ROW_COUNT_OR_DATE_RANGE_CHANGED",
+            "COLUMN_NAME": "OFFER_COUNT / MAIL_DATE_RANGE",
+            "BEFORE_VALUE": f"{old_count} offers, {old_min} to {old_max}",
+            "AFTER_VALUE": f"{live_count} offers, {live_min} to {live_max}",
+        }])
+        diff = pd.concat([row_summary, diff], ignore_index=True)
+    return diff
 
 
 def acm_refresh_history(session, campaign_id):

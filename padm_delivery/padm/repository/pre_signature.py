@@ -112,21 +112,27 @@ def save_pre_signature_detail(session, rows, reason):
                 """,
                 binds,
             )
+            # Every offer in the campaign gets saved on every click (that part is correct -- each
+            # row's current value always needs a new IS_CURRENT row), but most of them weren't
+            # touched this time, and a single Save click is one user action -- it gets one audit
+            # row (with every offer that actually changed listed inside it), not one row per offer.
+            changed = []
             for r in campaign_rows:
                 after = {"TOTAL_AVAILABLE_VOLUME": r["TOTAL_AVAILABLE_VOLUME"],
                           "QUANTITY_PERCENTAGE": r["QUANTITY_PERCENTAGE"],
                           "QUANTITY_UNITS": r["QUANTITY_UNITS"], "OWNER_APPROVER": r["OWNER_APPROVER"]}
                 before = before_by_offer.get(str(r["CAMPAIGN_OFFER_ID"]))
-                # Every offer in the campaign gets saved on every click (that part is correct --
-                # each row's current value always needs a new IS_CURRENT row), but most of them
-                # weren't touched this time. Logging an audit entry for all of them anyway buried
-                # the handful of real edits under dozens of "(no field-level change)" rows -- only
-                # write one when this specific offer's value actually changed.
                 before_fields = {k: before.get(k) for k in after} if before else {k: None for k in after}
                 if before_fields == after:
                     continue
-                _change_event(session, campaign_id, "PRE_SIGNATURE_DETAIL", r["CAMPAIGN_OFFER_ID"],
-                               "SAVED", before, after, reason)
+                changed.append({"CAMPAIGN_OFFER_ID": str(r["CAMPAIGN_OFFER_ID"]),
+                                 "BEFORE": before_fields, "AFTER": after})
+            if changed:
+                _change_event(session, campaign_id, "PRE_SIGNATURE_DETAIL", campaign_id, "SAVED",
+                               {"OFFERS_CHANGED": len(changed), "DETAIL": [c["BEFORE"] for c in changed]},
+                               {"OFFERS_CHANGED": len(changed), "DETAIL": [
+                                   {"CAMPAIGN_OFFER_ID": c["CAMPAIGN_OFFER_ID"], **c["AFTER"]} for c in changed]},
+                               reason)
         saved_count += len(campaign_rows)
 
     if skipped_count:

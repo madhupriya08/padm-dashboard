@@ -96,6 +96,12 @@ def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, 
     custom_css = {
         ".ag-cell": {"border": "none", "border-bottom": "1px solid #e0e0e0"},
         ".ag-header-cell": {"border": "none", "border-bottom": "1px solid #888888"},
+        # AgGrid's horizontal scrollbar only shows up while the mouse is over the grid and hides
+        # again right after, which makes a wide table feel like it has no way to scroll sideways.
+        # Forcing the scroll viewport's overflow to "scroll" (not AgGrid's default "auto") keeps
+        # the bar always visible at the bottom instead of auto-hiding -- plain CSS, no JsCode.
+        ".ag-body-horizontal-scroll-viewport": {"overflow-x": "scroll !important"},
+        ".ag-body-horizontal-scroll": {"opacity": "1 !important"},
     }
     for i, color in enumerate(row_colors):
         if color:
@@ -120,6 +126,9 @@ def _colored_editable_table(frame, row_colors, editable_cols, tooltips, height, 
 
     gb = GridOptionsBuilder.from_dataframe(frame.copy())
     gb.configure_default_column(resizable=True, editable=False, sortable=False, filter=False)
+    # Plain boolean grid option, not a JsCode callback -- stops columns being dragged into a
+    # different order so the layout stays put instead of shifting as someone works through it.
+    gb.configure_grid_options(suppressMovableColumns=True)
     for col in editable_cols:
         # Force plain text, not AgGrid's auto-detected column type -- Volume/Quantity look
         # numeric, but they accept free-form shorthand ("1M", "160k", "45%") that a numeric
@@ -351,16 +360,27 @@ def render(session):
                                                  saved.loc[i, "QUANTITY_UNITS"]) for i in rows.index]
     frame[OWNER_LABEL] = saved["OWNER_APPROVER"].map(_text)
 
+    # One Volume per color-coded section, entered once in that section's first row -- every other
+    # row in the section shares it rather than needing its own entry. Blank the display for every
+    # row but the first so what's shown matches what's actually read back below.
+    segments = rows.get("ACM_SEGMENT", pd.Series([""] * len(rows), index=rows.index))
+    descriptions = rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(rows), index=rows.index))
+    section_ids, is_first = _color_sections(list(segments), list(descriptions))
+    section_ranges = _section_ranges(section_ids)
+    for start, end in section_ranges:
+        if start == end:
+            continue
+        frame.loc[start + 1:end, VOL_LABEL] = ""
+
     st.subheader("Offers")
     reason = ui.reason_input(f"psp_reason_{reporting_month}", disabled=locked)
     tooltips = {
-        VOL_LABEL: "Entered per offer (per row). K/MM shorthand accepted (160k, 2.7mm, 165,000).",
+        VOL_LABEL: "Entered once per color-coded section, in that section's first row -- every "
+        "other row in the section shares it. K/MM shorthand accepted (160k, 2.7mm, 165,000).",
         QTY_LABEL: "A value ending in % for a percentage of this row's Volume (e.g. 45%), or a "
         "plain number/K/MM for a flat amount (e.g. 160k).",
     }
 
-    segments = rows.get("ACM_SEGMENT", pd.Series([""] * len(rows), index=rows.index))
-    descriptions = rows.get("SEGMENT_DESCRIPTION", pd.Series([""] * len(rows), index=rows.index))
     row_colors = [ui.segment_color(s, d) for s, d in zip(segments, descriptions)]
 
     # Cells whose value was actually saved for this campaign (not just carried forward from a
@@ -375,6 +395,10 @@ def render(session):
         if rows.loc[i, "_SAVED_OWNER"]:
             red_cells.add((i, OWNER_LABEL))
 
+    # Volume is entered once per color-coded section, in that section's first row -- every other
+    # row's Volume cell is muted (greyed out, not read on save) rather than individually editable.
+    muted_cells = {(i, VOL_LABEL) for i in rows.index if not is_first[i]}
+
     expanded = st.toggle("Expand table", key=f"psp_expanded_{reporting_month}",
                           help="Standard view uses a fixed height with internal scrolling; "
                                "expanded raises that height for a long offer list.")
@@ -382,14 +406,20 @@ def render(session):
         frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
         tooltips=tooltips, height=min(74 + 32 * len(frame), 900 if expanded else 420),
         key=f"psp_editor_{reporting_month}", white_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
-        red_cells=red_cells,
+        red_cells=red_cells, muted_cells=muted_cells,
     )
 
-    # ui.num() only parses a plain number -- it can't read the "1M"/"160k"-style shorthand
-    # this field's own tooltip says is accepted, so anything typed that way silently became
-    # None here and saved as blank. ui.parse_volume() is the shorthand-aware parser already
-    # used for Quantity below; Volume needs the same one. Per-row now, not per-section.
-    row_volume = {i: ui.parse_volume(edited.loc[i, VOL_LABEL]) for i in rows.index}
+    # ui.num() only parses a plain number -- it can't read the "1M"/"160k"-style shorthand this
+    # field's own tooltip says is accepted, so anything typed that way silently became None here
+    # and saved as blank. ui.parse_volume() is the shorthand-aware parser already used for
+    # Quantity below; Volume needs the same one. One Volume per color-coded section now, read
+    # from that section's first row only and broadcast to every row in the section -- the other
+    # rows' cells are muted above and whatever ends up in them is ignored here.
+    row_volume = {}
+    for start, end in section_ranges:
+        volume = ui.parse_volume(edited.loc[start, VOL_LABEL])
+        for i in range(start, end + 1):
+            row_volume[i] = volume
 
     final_pct = pd.Series(index=rows.index, dtype=object)
     final_units = pd.Series(index=rows.index, dtype=object)

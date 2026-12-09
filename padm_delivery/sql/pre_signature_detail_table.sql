@@ -21,17 +21,22 @@ CREATE TABLE IF NOT EXISTS DM_PADM_PRE_SIGNATURE_DETAIL
 ALTER TABLE DM_PADM_PRE_SIGNATURE_DETAIL ADD COLUMN IF NOT EXISTS QUANTITY_PERCENTAGE VARCHAR;
 ALTER TABLE DM_PADM_PRE_SIGNATURE_DETAIL ADD COLUMN IF NOT EXISTS QUANTITY_UNITS VARCHAR;
 
--- If this table was already created live with TOTAL_AVAILABLE_VOLUME as NUMBER(38,0) (the
--- original type), run ONE of the two blocks below to bring it in line with the VARCHAR above --
--- matching QUANTITY_PERCENTAGE/QUANTITY_UNITS, which were always free-text for the same reason
--- (the app accepts "160k"/"2.7mm"-style shorthand, not just plain digits).
---
--- Try this first -- Snowflake supports widening NUMBER to VARCHAR as an in-place ALTER COLUMN:
+-- If this table was already created live with TOTAL_AVAILABLE_VOLUME, QUANTITY_PERCENTAGE,
+-- QUANTITY_UNITS, or OWNER_APPROVER as a typed (non-VARCHAR) column -- e.g. NUMBER -- these 4
+-- columns are all free-entry per spec (Volume/Quantity/Owner-Approver all accept shorthand like
+-- "160k"/"2.7mm" or names, not just digits), so none of them should be numeric. Run this for
+-- each column that is not already VARCHAR (ALTER COLUMN ... SET DATA TYPE VARCHAR on a column
+-- that is already VARCHAR is a harmless no-op, so it's safe to just run all 4 every time):
 --
 -- ALTER TABLE DM_PADM_PRE_SIGNATURE_DETAIL ALTER COLUMN TOTAL_AVAILABLE_VOLUME SET DATA TYPE VARCHAR;
+-- ALTER TABLE DM_PADM_PRE_SIGNATURE_DETAIL ALTER COLUMN QUANTITY_PERCENTAGE SET DATA TYPE VARCHAR;
+-- ALTER TABLE DM_PADM_PRE_SIGNATURE_DETAIL ALTER COLUMN QUANTITY_UNITS SET DATA TYPE VARCHAR;
+-- ALTER TABLE DM_PADM_PRE_SIGNATURE_DETAIL ALTER COLUMN OWNER_APPROVER SET DATA TYPE VARCHAR;
 --
--- If that errors (some Snowflake accounts/versions don't allow this particular conversion),
--- use this instead -- it keeps every existing value, just via a new column + rename:
+-- If any of those errors (some Snowflake accounts/versions don't allow this particular
+-- conversion for a given source type), use this pattern instead for that column -- it keeps
+-- every existing value, just via a new column + rename (shown here for TOTAL_AVAILABLE_VOLUME;
+-- repeat with the other column's name substituted in):
 --
 -- ALTER TABLE DM_PADM_PRE_SIGNATURE_DETAIL ADD COLUMN TOTAL_AVAILABLE_VOLUME_NEW VARCHAR;
 -- UPDATE DM_PADM_PRE_SIGNATURE_DETAIL SET TOTAL_AVAILABLE_VOLUME_NEW = TO_VARCHAR(TOTAL_AVAILABLE_VOLUME)
