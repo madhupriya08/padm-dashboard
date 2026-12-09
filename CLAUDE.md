@@ -80,18 +80,35 @@ allocation → assumptions → calculation → sign-off, with every write versio
 5. **Assumptions and CDE Upload** (renamed from "Campaign Assumptions" this session).
    **Unit Cost is the only campaign-level assumption** — confirmed and built this session. CPP,
    NBR, Unwind Rate are segment-level only (`DM_PADM_ASSUMPTION_DEFINITION.CAMPAIGN_COLUMN` is
-   `NULL` for those three). A CDE Upload section exists on this tab as an explicit **in-progress
-   placeholder** (`campaign_assumptions.py`'s `_cde_upload_section()`, confirmed unchanged this
-   session) — see Future Scope. This is a *different* feature from the single-segment CDE
-   upload/selection-percentage grid on the **Segment Viewer** tab (item 7 below,
-   `repository/cde_selection.py`) — that one is fully built and confirmed this session to match the
-   user's live Snowsight copy byte-for-byte; don't confuse the two.
+   `NULL` for those three). **CDE Upload is no longer a placeholder** — this session built the
+   real dynamic multi-sheet uploader (`padm/repository/cde_bulk.py`, rendered by
+   `padm/tabs/cde_bulk_upload.py`, called from this tab). It reads one raw workbook, classifies
+   each sheet as DATA / MATRIX / IGNORED **by content, not by name or a fixed parser profile**
+   (a sheet with Score + Times Mailed + a count column is DATA; a sheet with a Matrix Key column
+   plus a tab/sheet-reference column is MATRIX), stages every row into the 9
+   `DM_PADM_CDE_*`/`DM_PADM_SEGMENT_CDE_VALUE` objects (`sql/cde_dynamic_upload_objects.sql`),
+   matches each Matrix row's tab reference to an uploaded DATA sheet (exact match, then unique
+   prefix), resolves routes against the campaign's current Main/Remail segments via
+   `DM_PADM_SEGMENT_1.CDE_MATRIX_KEY` (Multiple Account is excluded — no route/value is produced
+   for it), and only allows Activate once every eligible segment is routed and zero rows were
+   rejected. This is a *different* feature from the single-segment CDE upload/selection-percentage
+   grid on the **Segment Viewer** tab (item 7 below, `repository/cde_selection.py`) — don't confuse
+   the two. **Known gap, not yet done**: the real production workbook still isn't fully in hand
+   (per the spec's own "CDE Inputs Needed" tab, only a partial reference file exists; full
+   end-to-end activation hasn't been tested against a complete one), and the Selection Grid /
+   calculation chain on Segment Viewer (`ensure_working_grid` → `VW_PADM_CDE_GRID_CURRENT`) still
+   reads the *old* single-segment pipeline, not this new one — reconciling that grain (TRM10 tier
+   1-20 vs. this system's free-text `TIER_VALUE`) was never specified and needs the user's input,
+   not a guess, so it's deliberately left alone for now.
 6. **Population Description** — built, unchanged this session; deferred for further work (see
    Future Scope) but currently functional as originally specified.
-7. **Segment Viewer** — built, unchanged this session; this is where segment-level CPP/NBR/Unwind
-   Rate/other overrides and CDE upload/selection % are meant to be entered. **Deferred for further
-   work right now** — which means NBR and Unwind Rate currently have no real entry point for a
-   brand-new campaign until this tab is next worked on (an accepted, known consequence, not a bug).
+7. **Segment Viewer** — this is where segment-level CPP/NBR/Unwind Rate/other overrides and the
+   single-segment CDE upload/selection % are entered; **also now shows the new dynamic-upload CDE
+   values** (Score Band/Times Mailed/Response Model Tier/CRS/Volume/CDE Version/Source, read-only,
+   from `repository.segment_cde_values()`) alongside the existing Selection Grid uploader — see
+   item 5 above for why these two CDE sources aren't bridged yet. Otherwise deferred for further
+   work right now — NBR and Unwind Rate still have no real entry point for a brand-new campaign
+   until this tab is next worked on (an accepted, known consequence, not a bug).
 8. **Signature Page 2**. Run Calculation → Generate (immutable snapshot) → Approve/Reject. Reject
    always bounces straight back to DRAFT — REJECTED is never a resting `STATUS` value, only a
    workflow-event label.
@@ -123,7 +140,8 @@ padm/
     calculation.py          Signature Page / Signature Page 2 (live view, run+generate)
     assumptions.py          campaign/segment assumptions, Signature Page's CPP editor
     segment.py              Create Segment + segment master data
-    cde_selection.py        Segment Viewer: CDE upload, selection-percentage grid
+    cde_selection.py        Segment Viewer: single-segment CDE upload, selection-percentage grid
+    cde_bulk.py              dynamic multi-sheet CDE Upload: parse/stage/route/activate pipeline
     __init__.py             re-exports everything — every call site still does `repository.<name>(...)` unchanged
   ui.py                   shared widgets: header bar, status/type badges, formatting, segment coloring
   validation.py, formulas.py, exports.py
@@ -152,10 +170,16 @@ docs/                     PADM_ARCHITECTURE_REFERENCE.md, SOURCE_OF_TRUTH_REQUIR
 
 - **Population Description** and **Segment Viewer** — functional as originally built, but not
   being actively worked on right now; revisit later.
-- **Bulk, multi-sheet CDE upload** — a raw Excel file with one sheet per segment, each tagged with
-  campaign+segment, auto-pivoted and loaded for every segment of a campaign at once. Only a
-  placeholder exists today (Assumptions and CDE Upload tab). Needs a real sample file from the user
-  before the pivot logic can be written — don't guess the layout.
+- **Bulk, multi-sheet CDE upload** — built this session (see section 3, item 5). What's still
+  outstanding: (1) a complete real production workbook to test full end-to-end activation against
+  (today's reference file only covers a subset of the ~8 expected data sheets, per the spec's own
+  "CDE Inputs Needed" tab); (2) confirmation of which data sheets are mandatory every month; (3)
+  whether CDE replacement should be month-atomic or campaign-specific (the build defaults to
+  campaign-specific, since that's what `CAMPAIGN_ID` scoping on `DM_PADM_SEGMENT_CDE_VALUE` gives —
+  flag this default to the user rather than assuming it's right); (4) a maximum workbook size/row
+  count for the Streamlit upload widget (not yet set — no limit enforced). None of these block the
+  pipeline working for a well-formed workbook; they're open items for whoever is asked to validate
+  it against production data next.
 - **Segment identity redesign** — widen the natural key beyond today's 4 fields (Source Bureau,
   Score Type, Score Min, Score Max) to include a free-form field, and make every segment field
   mandatory except Annual Fee. Confirmed future scope, explicitly not urgent.

@@ -93,3 +93,13 @@ from .cde_selection import (
     selection_history,
     selection_working,
 )
+
+from .cde_bulk import (
+    activate_batch,
+    batch_rejected_rows,
+    batches_for_campaign,
+    parse_workbook,
+    route_readiness,
+    segment_cde_values,
+    stage_upload,
+)

@@ -106,15 +106,38 @@ def _segment_inputs(session, campaign, segment_id):
                         session, campaign["id"], segment_id, payload, version, reason.strip()))
 
 
+def _activated_cde_section(session, campaign, segment_id):
+    values = repository.segment_cde_values(session, campaign["id"], segment_id)
+    if values.empty:
+        st.info("No CDE values activated for this segment yet -- upload and activate a CDE workbook on the "
+                 "Assumptions and CDE Upload tab.", icon=":material/upload_file:")
+        return
+    show = values.rename(columns={
+        "SCORE_VALUE": "Score Band", "TIMES_MAILED_BUCKET": "Times Mailed", "TIER_VALUE": "Response Model Tier",
+        "CRS_VALUE": "CRS", "DISTINCT_EPIN_COUNT": "Volume", "CDE_VERSION_NUMBER": "CDE Version",
+        "SOURCE_SHEET_NAME": "Source",
+    })
+    st.success(f"Activated CDE -- version {int(values.iloc[0]['CDE_VERSION_NUMBER'])}, "
+               f"{len(values)} row(s) from {values.iloc[0]['SOURCE_SHEET_NAME']}.", icon=":material/check_circle:")
+    st.dataframe(show[["Score Band", "Times Mailed", "Response Model Tier", "CRS", "Volume", "CDE Version", "Source"]],
+                 hide_index=True)
+
+
 def _cde_section(session, campaign, segment):
     segment_id = segment["SEGMENT_ID"]
+    with st.container(border=True):
+        st.markdown("**Activated CDE (from the dynamic CDE Upload)**")
+        _activated_cde_section(session, campaign, segment_id)
+
     active = repository.active_cde_batch(session, campaign["id"], segment_id)
     if not active.empty:
         row = active.iloc[0]
-        st.success(f"CDE values are available -- version {row['VERSION_NUMBER']} ({row['SOURCE_FILE_NAME']}, "
+        st.success(f"Selection grid source -- version {row['VERSION_NUMBER']} ({row['SOURCE_FILE_NAME']}, "
                    f"{row['LOADED_ROW_COUNT']} cells), activated by {row['ACTIVATED_BY']} at {row['ACTIVATED_TS']}.",
                    icon=":material/check_circle:")
-    with st.expander("Upload CDE volume (CSV / Excel)" if active.empty else "Load a new CDE version",
+    st.caption("The grids below (Selection %, Working/Final calculation) still run off this single-segment upload "
+               "until they're repointed at the activated CDE above.")
+    with st.expander("Upload CDE volume for the Selection Grid (CSV / Excel)" if active.empty else "Load a new CDE version",
                       expanded=active.empty and not campaign["locked"]):
         st.caption("Stored in DM_PADM_CDE_LOAD_BATCH / DM_PADM_CDE_DETAIL (same tables for every campaign). "
                    "Layout: first column = TRM10 tier (1-20), other headers = Times Mailed 0-8 / 9+, values = Count Distinct EPIN.")
