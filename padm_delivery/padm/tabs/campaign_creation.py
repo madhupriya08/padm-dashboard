@@ -20,10 +20,8 @@ ENABLE_DEMO_CONTROLS = True
 
 def _acm_check_section(session):
     with st.expander("Check for ACM Source Updates", expanded=False):
-        st.caption("Compares every activated campaign's latest ACM data against what was stored "
-                   "at activation or last check, and flags any campaign where the source has "
-                   "changed since. This is the same check that otherwise runs on its own daily "
-                   "schedule -- running it here just lets you see the result immediately.")
+        st.caption("Flags any activated campaign whose ACM source has changed since activation "
+                   "or the last check (same check that also runs daily).")
         if st.button("Check for ACM Source Updates", icon=":material/cloud_sync:", key="cc_acm_check"):
             ui.run_action(SCOPE, lambda: repository.check_acm_updates(session))
 
@@ -39,11 +37,8 @@ def _picker():
 
 def _discover_section(session):
     st.subheader("Search & Create a Campaign")
-    st.caption("Pick a month, Search to see what ACM has for it, then Create below to add it as a "
-               "campaign here. Mandatory ACM filters: program code not starting with W, reservation "
-               "code ≤ 6 characters, channel = Mail, offer status = Active or Working (not Removed). "
-               "Month/year come from CAMPAIGN_GROUP_MAIL_DATE. Main, Remail, and Multiple Account for "
-               "the chosen month are searched and created together.")
+    st.caption("Pick a month and Search, then Create below. Main, Remail, and Multiple Account for "
+               "the month are searched and created together.")
     reporting_month = _picker()
 
     if st.button("Search", icon=":material/search:", key="cc_discover"):
@@ -75,8 +70,7 @@ def _discover_section(session):
         candidate, offers = candidates[campaign_type], offers_by_type[campaign_type]
         st.markdown(f"**{TYPE_LABELS[campaign_type]}**")
         if candidate.empty or offers.empty:
-            st.caption("No ACM data has landed for this month/type yet -- a placeholder campaign will "
-                       "be created instead, to Activate later once ACM data exists.")
+            st.caption("No ACM data yet -- a placeholder campaign will be created to Activate later.")
         else:
             row = candidate.iloc[0]
             c1, c2 = st.columns(2)
@@ -240,7 +234,6 @@ def _campaign_list(session):
     # since early Streamlit and doesn't depend on that.
     new_campaigns = filtered[filtered["STATUS"] == "NEW"]
     if not new_campaigns.empty:
-        st.caption("Select NEW campaigns below to activate several at once.")
         options = list(new_campaigns.index)
         chosen = st.multiselect(
             "Campaigns to activate together", options, key="cc_bulk_select",
@@ -258,8 +251,6 @@ def _campaign_list(session):
 
     reprocessable = filtered[filtered["SOURCE_CHANGE_PENDING_FLAG"] == True]  # noqa: E712
     if not reprocessable.empty:
-        st.caption("Select campaigns below to Reprocess several at once (ACM source changed since "
-                   "each was activated).")
         reprocess_options = list(reprocessable.index)
         reprocess_chosen = st.multiselect(
             "Campaigns to reprocess together", reprocess_options, key="cc_bulk_reprocess_select",
@@ -277,8 +268,7 @@ def _campaign_list(session):
                             lambda results: "\n".join(results))
 
     if st.session_state.get(ui.CAMPAIGN_KEY):
-        st.caption("Click a single row to switch the active campaign for all tabs, or select "
-                   "several NEW campaigns to activate them together.")
+        st.caption("Click a row to switch the active campaign for all tabs.")
 
 
 def _status_section(session, campaign):
@@ -290,10 +280,9 @@ def _status_section(session, campaign):
     if campaign["source_change_pending"]:
         with st.container(border=True):
             st.markdown("**Reprocess with the latest ACM data**")
-            st.caption("ACM data changed since this campaign was activated. Reprocessing pulls in the "
-                       "current ACM offers as a new version, carries forward segment allocations and "
-                       "Pre Signature Page quantities (matched by reservation code), and resets status "
-                       "to DRAFT so the normal review runs again. The previous version is kept for audit.")
+            st.caption("ACM data changed since activation. Reprocessing pulls in the current offers, "
+                       "carries forward segments and Pre Signature quantities by reservation code, "
+                       "and resets status to DRAFT.")
             preview = repository.acm_change_preview(session, campaign["id"])
             with st.expander(f"What will change ({len(preview)} row/field changes)" if not preview.empty
                               else "What will change (no differences found)", expanded=not preview.empty):
@@ -303,8 +292,7 @@ def _status_section(session, campaign):
                         "COLUMN_NAME": "Field", "BEFORE_VALUE": "Before", "AFTER_VALUE": "After",
                     }), hide_index=True)
                 else:
-                    st.caption("The live ACM source is byte-for-byte identical to this campaign's current "
-                               "snapshot -- offer count, mail-date range, and every tracked field all match.")
+                    st.caption("The live ACM source matches this campaign's current snapshot exactly.")
             with st.container(horizontal=True, vertical_alignment="bottom"):
                 reason = ui.reason_input("cc_reprocess_reason")
                 if st.button("Reprocess", type="primary", icon=":material/sync:", key="cc_reprocess"):
@@ -314,9 +302,8 @@ def _status_section(session, campaign):
                             lambda result: result[1])
     elif ENABLE_DEMO_CONTROLS and status != "NEW":
         with st.expander("Demo tools", expanded=False):
-            st.caption("DEMO ONLY -- marks this campaign as source-change-pending without "
-                       "touching any real ACM data, so Reprocess can be demonstrated even when "
-                       "the real ACM source has no newer data today. Disabled outside demos.")
+            st.caption("DEMO ONLY -- marks this campaign source-change-pending without touching "
+                       "real ACM data, so Reprocess can be demonstrated on demand.")
             with st.container(horizontal=True, vertical_alignment="bottom"):
                 reason = ui.reason_input("cc_demo_source_change_reason")
                 if st.button("Mark as source change pending (demo only)", icon=":material/science:",

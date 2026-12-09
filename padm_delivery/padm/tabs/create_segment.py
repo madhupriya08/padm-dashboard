@@ -129,8 +129,7 @@ def _create_form(session, campaign, offers, allocations, dropdowns):
         name = segment_name(score_type, score_min, score_max, source)
         st.text_input("Segment name (auto-generated)", value=name, disabled=True, key=f"cs_name_{name}")
 
-        st.markdown("**Additional mandatory fields** (*, values mailed in the last 60 days) -- "
-                     "fixed at creation, same as the fields above.")
+        st.markdown("**Additional mandatory fields** (*, fixed at creation)")
         mandatory, missing_mandatory = _mandatory_inputs(dropdowns, "cs_mand", disabled=locked)
         if missing_mandatory:
             st.error(f"Can't create a segment yet -- no values available for: {', '.join(missing_mandatory)}.")
@@ -150,7 +149,7 @@ def _create_form(session, campaign, offers, allocations, dropdowns):
     suggested = repository.suggested_offers(session, campaign["id"], existing_id)
     st.markdown("**Offer allocation** -- all offers of this campaign (an offer may belong to more than one segment)")
     if suggested:
-        st.caption(f"{len(suggested)} offer(s) pre-suggested from earlier campaigns of this segment -- keep or change.")
+        st.caption(f"{len(suggested)} offer(s) pre-suggested from earlier campaigns -- keep or change.")
     selected = st.multiselect(
         "Offers", offers["CAMPAIGN_OFFER_ID"].tolist(), default=[o for o in suggested if o in set(offers["CAMPAIGN_OFFER_ID"])],
         format_func=_offer_label(offers, allocations), key=f"cs_offers_{existing_id}", disabled=locked,
@@ -187,11 +186,7 @@ def _reuse_previous(session, campaign, offers, allocations, segments):
         if carry.empty:
             st.caption("Every segment from this campaign's predecessor is already on this campaign.")
             return
-        st.caption("These were on the immediately preceding campaign of the same type. Offers are "
-                   "matched to this campaign by Reservation Code and pre-selected below -- review, "
-                   "add or remove before reusing (an unmatched prior offer or an offer new to this "
-                   "campaign is never auto-selected). Change a segment's optional fields after "
-                   "reusing it via Edit below, or create a new segment instead via the form above.")
+        st.caption("Offers are pre-matched by Reservation Code -- review before reusing.")
         offer_ids = set(offers["CAMPAIGN_OFFER_ID"])
         label = _offer_label(offers, allocations)
         chosen = {}
@@ -221,8 +216,7 @@ def _reuse_any(session, campaign, offers, allocations, segments):
         if candidates.empty:
             st.caption("Every governed segment is already on this campaign.")
             return
-        st.caption(f"{len(candidates)} governed segment(s) not yet on this campaign "
-                   "(e.g. just added via \"Sync governed segments from source\").")
+        st.caption(f"{len(candidates)} governed segment(s) not yet on this campaign.")
         bulk_reason = ui.reason_input("cs_reuse_all_reason", disabled=campaign["locked"])
         if st.button(f"Reuse ALL {len(candidates)} remaining governed segment(s)", icon=":material/playlist_add:",
                       disabled=campaign["locked"], key="cs_reuse_all_btn"):
@@ -263,10 +257,7 @@ def _campaign_segments(session, campaign, offers, allocations, dropdowns):
                                format_func=lambda s: segments.set_index("SEGMENT_ID").loc[s, "SEGMENT_NAME"], key="cs_edit_pick")
     segment = segments.set_index("SEGMENT_ID").loc[segment_id]
     with st.container(border=True):
-        st.caption("Mandatory fields (including Network, MLA, Risk Score Type, Response Model Type, and "
-                   "Prospect Type) define the governed segment and its name, so they are fixed. Only Annual "
-                   "Fee and offers can be edited here. An offer may belong to more than one segment -- this "
-                   "list only changes this segment's own links.")
+        st.caption("Mandatory fields are fixed. Only Annual Fee and offers can be edited here.")
         changes = _optional_inputs(dropdowns, f"cs_edit_{segment_id}_{segment['ROW_VERSION']}",
                                     defaults=segment.to_dict(), disabled=locked)
         changed = {k: v for k, v in changes.items() if _text(v) != _text(segment.get(k))}
@@ -295,23 +286,16 @@ def _campaign_segments(session, campaign, offers, allocations, dropdowns):
 
 def render(session):
     st.header("Create Segment")
-    st.caption("Pick a month/year (and campaign type, if more than one exists for it) to view or "
-               "build segments for ANY campaign -- not just the one currently active on the Campaign tab.")
     campaign = ui.pick_campaign(
         session, "cs", exclude_types=("MULTIPLE_ACCOUNT",),
         exclude_reason="Multiple Account campaigns are blocked from segment creation.")
     if campaign is None:
         return
     ui.show_flash(SCOPE)
-    st.caption("Segmentation rules are TBD; score ranges and group labels come from reference tables "
-               "(DM_PADM_SCORE_RANGE_RULE_1, DM_PADM_POPULATION_GROUP_RULE).")
     with st.container(horizontal=True, vertical_alignment="center"):
         if st.button("Sync governed segments from source", icon=":material/sync:",
-                      help="Stages every candidate from VW_PADM_SEGMENT_SOURCE_CANDIDATE (real ACM "
-                           "mailfile history) into DM_PADM_SEGMENT_DISCOVERY_STAGE first. Only genuinely "
-                           "new, unambiguous candidates get promoted into the governed master -- an "
-                           "existing segment's fields are never touched, and anything ambiguous or "
-                           "missing a required field is held for review below, not silently dropped.",
+                      help="Stages mailfile candidates for review; only new, unambiguous ones are "
+                           "added to the governed segment list.",
                       key="cs_discover"):
             def _message(result):
                 _, counts = result
@@ -331,8 +315,8 @@ def render(session):
         if not issues.empty:
             with st.expander(f"{len(issues)} row(s) from the last sync need review (ambiguous or invalid)",
                               expanded=True):
-                st.caption("These were staged but deliberately NOT added to the governed segment list. "
-                           "Fix the source data and sync again, or create the segment manually above.")
+                st.caption("Not added to the governed segment list. Fix the source data and sync "
+                           "again, or create the segment manually above.")
                 st.dataframe(issues, hide_index=True)
     offers = repository.campaign_offers(session, campaign["id"])
     allocations = repository.offer_segment_allocations(session, campaign["id"])

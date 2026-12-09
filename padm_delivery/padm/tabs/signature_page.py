@@ -5,18 +5,48 @@ from padm import exports, repository, ui
 SCOPE = "signature_page"
 
 
+def _cpp_section(session, campaign):
+    segments = repository.campaign_segments(session, campaign["id"])
+    if segments.empty:
+        return
+    with st.expander("CPP (manual input, per segment)", expanded=False):
+        st.caption("CPP is entered here per segment, not calculated. Leave the box blank and Save to "
+                   "clear a manual value and fall back to the calculated CPP instead.")
+        reason = ui.reason_input(f"sp_cpp_reason_{campaign['id']}", disabled=campaign["locked"])
+        for _, seg in segments.iterrows():
+            segment_id = seg["SEGMENT_ID"]
+            current = repository.segment_assumption_current(session, campaign["id"], segment_id)
+            override = current.iloc[0]["CPP_OVERRIDE"] if not current.empty else None
+            c1, c2, c3 = st.columns([3, 2, 1])
+            c1.markdown(f"**{seg['SEGMENT_NAME']}**")
+            text = c2.text_input(
+                "CPP", value="" if override is None else f"{float(override):.4f}",
+                key=f"sp_cpp_{campaign['id']}_{segment_id}", disabled=campaign["locked"],
+                label_visibility="collapsed", placeholder="Not set -- using calculated value")
+            if c3.button("Save", key=f"sp_cpp_save_{campaign['id']}_{segment_id}", disabled=campaign["locked"]):
+                if ui.require_reason(reason):
+                    stripped = text.strip()
+                    try:
+                        value = float(stripped) if stripped else None
+                    except ValueError:
+                        st.error("CPP must be a number.")
+                    else:
+                        ui.run_action(
+                            SCOPE, lambda sid=segment_id, v=value: repository.save_segment_cpp_override(
+                                session, campaign["id"], sid, v, reason.strip()))
+
+
 def render(session):
     st.header("Signature Page")
-    st.caption("Pick a month/year (and campaign type, if more than one exists for it) to view ANY "
-               "campaign's Signature Page -- not just the one currently active on the Campaign tab.")
+    st.caption("Pick any month/year/type -- not just the campaign active on the Campaign tab.")
     campaign = ui.pick_campaign(
         session, "sp", exclude_types=("MULTIPLE_ACCOUNT",),
         exclude_reason="Multiple Account campaigns are not shown on the Signature Page.")
     if campaign is None:
         return
     ui.show_flash(SCOPE)
-    st.caption(f"{campaign['name']} · data from ACM only (CSTONE_BIZ.REFERENCE) · one row per offer, as snapshotted. "
-               "Calculated fields stay *pending* until assumptions and selections exist; they fill in on Signature Page 2.")
+    st.caption(f"{campaign['name']} · data from ACM only (CSTONE_BIZ.REFERENCE) · one row per offer, as snapshotted.")
+    _cpp_section(session, campaign)
 
     rows = repository.signature_live(session, campaign["id"])
     if rows.empty:
@@ -32,7 +62,7 @@ def render(session):
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Offers", len(rows))
         total_quantity = rows["QUANTITY"].sum() if "QUANTITY" in rows.columns else None
-        m2.metric("Total Quantity", f"{total_quantity:,.0f}" if total_quantity else "pending")
+        m2.metric("Total Quantity", f"{total_quantity:,.0f}" if total_quantity is not None else "pending")
         # mask_calculated=True below always renders every "calculated" column as "pending" on this
         # live view (by design -- they only fill in once Signature Page 2 actually runs), so the
         # count is simply how many such columns exist, not a per-row data check.

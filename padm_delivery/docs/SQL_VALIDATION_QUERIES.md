@@ -152,3 +152,96 @@ WHERE C.STATUS = 'APPROVED'
     WHERE CAMPAIGN_ID = C.CAMPAIGN_ID AND TO_STATUS = 'APPROVED'
   );
 ```
+
+## 14. Print Vendor IDs not yet in the governed lookup (run after `sql/print_vendor_rule.sql`)
+
+A non-empty result here means real ACM data uses a vendor ID the lookup table doesn't have a name
+for yet — those rows show `PRINT_VENDOR` as blank on Signature Page until a row is added to
+`DM_PADM_PRINT_VENDOR` with the real name (never guessed).
+
+```sql
+SELECT DISTINCT O.PRINT_VENDOR_ID, COUNT(*) AS OFFER_COUNT
+FROM DM_PADM_CAMPAIGN_OFFER AS O
+LEFT JOIN DM_PADM_PRINT_VENDOR AS PV ON PV.PRINT_VENDOR_ID = O.PRINT_VENDOR_ID AND PV.ACTIVE_FLAG = TRUE
+WHERE O.PRINT_VENDOR_ID IS NOT NULL AND PV.PRINT_VENDOR_ID IS NULL
+GROUP BY O.PRINT_VENDOR_ID
+ORDER BY OFFER_COUNT DESC;
+```
+
+## 15. Real per-campaign segment/offer data vs. the one-time demo seed (`fixes.sql`)
+
+`fixes.sql` cross-joined every campaign to every active governed segment once, as a demo
+convenience (`INITIALIZATION_METHOD = 'SQL_SEED'`), without creating any real offer allocation
+behind those links. This query tells apart a campaign with genuine selection/allocation work from
+one that only has that seed — run it before relying on any historical month's segment data for
+anything beyond a demo walkthrough:
+
+```sql
+SELECT
+      C.CAMPAIGN_ID, C.CAMPAIGN_DISPLAY_NAME, C.REPORTING_MONTH, C.CAMPAIGN_TYPE
+    , COUNT(DISTINCT CS.SEGMENT_ID) AS LINKED_SEGMENTS
+    , COUNT(DISTINCT CASE WHEN CS.INITIALIZATION_METHOD = 'SQL_SEED' THEN CS.SEGMENT_ID END) AS SEEDED_ONLY
+    , (SELECT COUNT(*) FROM DM_PADM_SELECTION_SET WHERE CAMPAIGN_ID = C.CAMPAIGN_ID AND IS_CURRENT = TRUE) AS REAL_SELECTIONS
+    , (SELECT COUNT(*) FROM DM_PADM_OFFER_SEGMENT_ALLOCATION WHERE CAMPAIGN_ID = C.CAMPAIGN_ID AND IS_CURRENT = TRUE) AS REAL_OFFER_ALLOCATIONS
+FROM DM_PADM_CAMPAIGN_1 AS C
+LEFT JOIN DM_PADM_CAMPAIGN_SEGMENT_1 AS CS ON CS.CAMPAIGN_ID = C.CAMPAIGN_ID AND CS.IS_CURRENT = TRUE
+GROUP BY C.CAMPAIGN_ID, C.CAMPAIGN_DISPLAY_NAME, C.REPORTING_MONTH, C.CAMPAIGN_TYPE
+ORDER BY C.REPORTING_MONTH DESC;
+```
+
+A campaign where `LINKED_SEGMENTS = SEEDED_ONLY` and `REAL_SELECTIONS = 0` /
+`REAL_OFFER_ALLOCATIONS = 0` has no real per-campaign segment work behind it — only the demo seed.
+As of this engagement, that's every month through Dec 2026; a real historical backfill for those
+months is a separate, still-open item (needs `DESCRIBE TABLE DM_PADM_CAMPAIGN_OFFER` /
+`DM_PADM_CAMPAIGN_OFFER_PROFILE` confirmed first — see CLAUDE.md).
+
+## 16. Which CDE pipeline is actually feeding a campaign+segment's grid (dynamic vs. legacy)
+
+`VW_PADM_CDE_GRID_CURRENT` prefers the dynamic CDE Upload (`DM_PADM_SEGMENT_CDE_VALUE`) per
+campaign+segment and falls back to the legacy single-segment CSV upload only where the dynamic
+upload doesn't usably cover that segment. This shows which source actually won for each pair:
+
+```sql
+SELECT
+      G.CAMPAIGN_ID, G.SEGMENT_ID
+    , CASE WHEN EXISTS (
+          SELECT 1 FROM DM_PADM_SEGMENT_CDE_VALUE V
+          WHERE V.CAMPAIGN_ID = G.CAMPAIGN_ID AND V.SEGMENT_ID = G.SEGMENT_ID
+            AND V.IS_CURRENT = TRUE AND TRY_CAST(V.TIER_VALUE AS NUMBER) IS NOT NULL
+      ) THEN 'DYNAMIC (CDE Upload)' ELSE 'LEGACY (per-segment CSV)' END AS SOURCE
+    , SUM(G.CDE_VOLUME) AS TOTAL_CDE_VOLUME
+FROM VW_PADM_CDE_GRID_CURRENT AS G
+GROUP BY G.CAMPAIGN_ID, G.SEGMENT_ID
+ORDER BY G.CAMPAIGN_ID, G.SEGMENT_ID;
+```
+
+## 17. Segments still missing a `CDE_MATRIX_KEY` (can never route in CDE Upload until fixed)
+
+Should be empty for anything created after this session's auto-assignment fix
+(`create_segment()` / `discover_segments()`) — any row here is either a pre-existing segment the
+one-time backfill in `cde_dynamic_upload_objects.sql` hasn't been (re-)run against, or a segment
+missing the fields the formula needs (`CREDIT_BUREAU_SCORE`/`SCORE_MIN`, `ANNUAL_FEE`, `CRS_SCORE`).
+
+```sql
+SELECT SEGMENT_ID, SEGMENT_NAME, SOURCE_NAME, SCORE_MIN, SCORE_MAX, CREDIT_BUREAU_SCORE, ANNUAL_FEE, CRS_SCORE
+FROM DM_PADM_SEGMENT_1
+WHERE ACTIVE_FLAG = TRUE AND CDE_MATRIX_KEY IS NULL;
+```
+
+## 18. Segment natural-key duplicates (run before ever adding a DB-level uniqueness constraint)
+
+The segment master is meant to be one shared row per natural key across all campaigns (Source
+Bureau, Score Type, Score Min, Score Max, Prospect Type, Network, MLA, Response Model Type, Risk
+Score Type — Annual Fee deliberately excluded, per the user's own decision this engagement). A
+non-empty result means two or more `DM_PADM_SEGMENT_1` rows collide on that key and must be
+reconciled (merged, or the key widened) before any uniqueness constraint could be added:
+
+```sql
+SELECT SOURCE_NAME, SCORE_TYPE, SCORE_MIN, SCORE_MAX, PROSPECT_SEGMENT_TYPE, NETWORK, MLA_FLAG,
+       RESPONSE_MODEL_TYPE, RISK_SCORE_TYPE, COUNT(*), LISTAGG(SEGMENT_ID, ', ') AS SEGMENT_IDS
+FROM DM_PADM_SEGMENT_1
+WHERE ACTIVE_FLAG = TRUE
+GROUP BY SOURCE_NAME, SCORE_TYPE, SCORE_MIN, SCORE_MAX, PROSPECT_SEGMENT_TYPE, NETWORK, MLA_FLAG,
+         RESPONSE_MODEL_TYPE, RISK_SCORE_TYPE
+HAVING COUNT(*) > 1;
+```

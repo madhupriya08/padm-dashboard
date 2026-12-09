@@ -16,10 +16,7 @@ def _route_badge(status):
 
 
 def _upload_section(session, campaign):
-    st.caption("Upload the monthly CDE workbook once -- every sheet is read for content, not by name: a sheet "
-               "with Score / Times Mailed / a count column becomes a DATA sheet, a sheet with a Matrix Key plus a "
-               "tab/sheet reference column becomes the MATRIX sheet routing each segment to its DATA sheet. "
-               "No sheet names or column layouts are hardcoded.")
+    st.caption("Upload the monthly CDE workbook once -- sheets are classified by content, not by name.")
     uploaded = st.file_uploader("CDE workbook (.xlsx)", type=["xlsx", "xls"], disabled=campaign["locked"],
                                  key=f"cbu_file_{campaign['id']}")
     if uploaded is None:
@@ -74,7 +71,8 @@ def _batch_detail(session, campaign, batch):
             st.success(f"Activated by {batch['ACTIVATED_BY']} at {batch['ACTIVATED_TS']}.", icon=":material/check_circle:")
             return
 
-        all_routed = not readiness.empty and (readiness["ROUTE_STATUS"] == "ROUTED").all()
+        routable = readiness[readiness["ROUTE_STATUS"] != "NO_MATRIX_KEY"]
+        all_routed = not routable.empty and (routable["ROUTE_STATUS"] == "ROUTED").all()
         reason = ui.reason_input(f"cbu_activate_reason_{batch_id}", disabled=campaign["locked"] or not all_routed)
         if st.button("Activate", type="primary", icon=":material/check_circle:",
                      disabled=campaign["locked"] or not all_routed, key=f"cbu_activate_{batch_id}"):
@@ -86,7 +84,7 @@ def _batch_detail(session, campaign, batch):
 
 def render(session, campaign):
     if campaign["type"] == "MULTIPLE_ACCOUNT":
-        st.caption("Multiple Account campaigns are excluded from CDE -- no route or value is produced for them.")
+        st.caption("CDE Upload does not apply to Multiple Account campaigns.")
         return
 
     st.divider()

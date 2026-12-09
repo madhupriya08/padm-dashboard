@@ -48,7 +48,7 @@ def segment_key(source_name, score_type, score_min, score_max, prospect_segment_
     combination makes it a different segment. Null-safe (each missing field becomes "" rather than
     breaking the key into a different number of parts), and must match discover_segments()'s own
     SQL-side computation of this same key exactly, field for field."""
-    parts = [source_name, score_type, prospect_segment_type, network, mla_flag,
+    parts = [source_name, score_type, prospect_segment_type or "ALL", network, mla_flag,
              response_model_type, risk_score_type]
     return "|".join([(p or "").upper() for p in parts[:2]] + [str(int(score_min)), str(int(score_max))]
                      + [(p or "").upper() for p in parts[2:]])

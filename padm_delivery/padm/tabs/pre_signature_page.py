@@ -269,11 +269,10 @@ def render(session):
                                   "data -- use this if something else already changed it."):
                     ui.clear_read_cache()
                     st.rerun()
-    st.caption("ACM offer data in the Matrix Creation Tool's column order, plus Volume / Quantity / "
-               "Owner-Approver -- carried forward from the previous campaign for a matching offer "
-               "(by reservation code) until saved here. K/MM shorthand accepted (160k, 2.7mm, 165,000). "
-               "Quantity: type a value ending in % for a percentage of that row's Volume, or a plain "
-               "number/K/MM for a flat amount.")
+    st.caption("Carried forward from the previous campaign by reservation code until saved. "
+               "Quantity: end with % for a percent of Volume, or enter a plain number/K/MM.")
+    if locked:
+        st.caption("Read-only -- this campaign is approved.")
 
     rows = repository.signature_live_for_month(session, campaign_ids)
     if rows.empty:
@@ -403,7 +402,7 @@ def render(session):
                           help="Standard view uses a fixed height with internal scrolling; "
                                "expanded raises that height for a long offer list.")
     edited = _colored_editable_table(
-        frame, row_colors, editable_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
+        frame, row_colors, editable_cols=() if locked else (VOL_LABEL, QTY_LABEL, OWNER_LABEL),
         tooltips=tooltips, height=min(74 + 32 * len(frame), 900 if expanded else 420),
         key=f"psp_editor_{reporting_month}", white_cols=(VOL_LABEL, QTY_LABEL, OWNER_LABEL),
         red_cells=red_cells, muted_cells=muted_cells,

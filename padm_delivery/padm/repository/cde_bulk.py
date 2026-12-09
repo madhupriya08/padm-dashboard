@@ -63,7 +63,7 @@ def _normalize_times_mailed(value):
     try:
         n = int(float(text))
     except ValueError:
-        return text
+        return None
     return "9+" if n >= 9 else str(n)
 
 
@@ -343,7 +343,8 @@ def route_readiness(session, campaign_id, batch_id):
             WHERE CS.CAMPAIGN_ID = %(c)s AND CS.IS_CURRENT = TRUE
         ),
         matched_routes AS (
-            SELECT CDE_MATRIX_KEY, MAX(MATCHED_SOURCE_SHEET_NAME) AS MATCHED_SOURCE_SHEET_NAME, COUNT(*) AS MATCH_COUNT
+            SELECT CDE_MATRIX_KEY, MAX(MATCHED_SOURCE_SHEET_NAME) AS MATCHED_SOURCE_SHEET_NAME,
+                   COUNT(DISTINCT MATCHED_SOURCE_SHEET_NAME) AS MATCH_COUNT
             FROM {SCHEMA}.DM_PADM_CDE_ROUTE_STAGE
             WHERE CDE_UPLOAD_BATCH_ID = %(b)s AND ROUTE_STATUS = 'MATCHED'
             GROUP BY CDE_MATRIX_KEY
@@ -390,11 +391,15 @@ def activate_batch(session, campaign_id, batch_id, reason):
                               "refresh the campaign context.")
 
     readiness = route_readiness(session, campaign_id, batch_id)
-    not_ready = readiness[readiness["ROUTE_STATUS"] != "ROUTED"]
+    # A segment with no CDE_MATRIX_KEY can never route (that's a gap on the segment itself, not on
+    # this upload) -- it's excluded from the activation gate so it can't block every other, properly
+    # keyed segment on the same campaign. It still shows up in the UI's readiness table as a warning.
+    routable = readiness[readiness["ROUTE_STATUS"] != "NO_MATRIX_KEY"]
+    not_ready = routable[routable["ROUTE_STATUS"] != "ROUTED"]
     if not not_ready.empty:
         detail = "; ".join(f"{r['SEGMENT_NAME']} ({r['ROUTE_STATUS']})" for _, r in not_ready.iterrows())
         raise ProcedureError(f"Not every eligible segment has a routed CDE source -- {detail}.")
-    routed = readiness[readiness["ROUTE_STATUS"] == "ROUTED"]
+    routed = routable[routable["ROUTE_STATUS"] == "ROUTED"]
     if routed.empty:
         raise ProcedureError("No eligible segment is routed to this batch.")
 

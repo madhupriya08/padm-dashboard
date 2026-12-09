@@ -108,53 +108,54 @@ def discover_campaign(session, reporting_month, campaign_type):
     ).collect()
     before = before_rows[0].as_dict() if before_rows else None
 
-    merge_result = exec_sql(
-        session,
-        f"""
-        MERGE INTO {SCHEMA}.DM_PADM_CAMPAIGN_1 AS T
-        USING (SELECT * FROM {SCHEMA}.VW_PADM_ACM_CAMPAIGN_CANDIDATE
-               WHERE REPORTING_MONTH = %(m)s AND CAMPAIGN_TYPE = %(t)s) AS S
-            ON T.REPORTING_MONTH = S.REPORTING_MONTH AND T.CAMPAIGN_TYPE = S.CAMPAIGN_TYPE
-        WHEN MATCHED AND (NOT EQUAL_NULL(T.SOURCE_MIN_MAIL_DATE, S.SOURCE_MIN_MAIL_DATE)
-                        OR NOT EQUAL_NULL(T.SOURCE_MAX_MAIL_DATE, S.SOURCE_MAX_MAIL_DATE)
-                        OR NOT EQUAL_NULL(T.CAMPAIGN_DISPLAY_NAME, S.CAMPAIGN_DISPLAY_NAME)) THEN UPDATE SET
-            T.SOURCE_MIN_MAIL_DATE = S.SOURCE_MIN_MAIL_DATE
-          , T.SOURCE_MAX_MAIL_DATE = S.SOURCE_MAX_MAIL_DATE
-          , T.CAMPAIGN_DISPLAY_NAME = S.CAMPAIGN_DISPLAY_NAME
-          , T.CAMPAIGN_SEQUENCE = S.CAMPAIGN_SEQUENCE
-          , T.SOURCE_CHANGE_PENDING_FLAG = IFF(T.STATUS = 'NEW', FALSE, TRUE)
-          , T.ROW_VERSION = COALESCE(T.ROW_VERSION, 0) + 1
-          , T.UPDATED_BY = CURRENT_USER()
-          , T.UPDATED_TS = CURRENT_TIMESTAMP()
-        WHEN NOT MATCHED THEN INSERT
-            (CAMPAIGN_ID, SOURCE_CAMPAIGN_IDENTIFICATION_CODE, CAMPAIGN_YEAR, CAMPAIGN_MONTH, REPORTING_MONTH,
-             CAMPAIGN_SEQUENCE, CAMPAIGN_TYPE, CAMPAIGN_DISPLAY_NAME, SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE,
-             STATUS, ACTIVE_FLAG, SOURCE_CHANGE_PENDING_FLAG, CURRENT_SOURCE_VERSION_NUMBER,
-             CURRENT_WORKING_VERSION_NUMBER, ROW_VERSION)
-            VALUES
-            (UUID_STRING(), S.SOURCE_CAMPAIGN_IDENTIFICATION_CODES, S.CAMPAIGN_YEAR, S.CAMPAIGN_MONTH, S.REPORTING_MONTH,
-             S.CAMPAIGN_SEQUENCE, S.CAMPAIGN_TYPE, S.CAMPAIGN_DISPLAY_NAME, S.SOURCE_MIN_MAIL_DATE, S.SOURCE_MAX_MAIL_DATE,
-             'NEW', FALSE, FALSE, 1, 1, 1)
-        """,
-        {"m": reporting_month, "t": campaign_type},
-    )
-    rows = session.sql(
-        f"SELECT CAMPAIGN_ID FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE REPORTING_MONTH = ? AND CAMPAIGN_TYPE = ?",
-        params=[reporting_month, campaign_type],
-    ).collect()
-    if not rows:
-        return None
-    campaign_id = str(rows[0][0])
+    with transaction(session):
+        merge_result = exec_sql(
+            session,
+            f"""
+            MERGE INTO {SCHEMA}.DM_PADM_CAMPAIGN_1 AS T
+            USING (SELECT * FROM {SCHEMA}.VW_PADM_ACM_CAMPAIGN_CANDIDATE
+                   WHERE REPORTING_MONTH = %(m)s AND CAMPAIGN_TYPE = %(t)s) AS S
+                ON T.REPORTING_MONTH = S.REPORTING_MONTH AND T.CAMPAIGN_TYPE = S.CAMPAIGN_TYPE
+            WHEN MATCHED AND (NOT EQUAL_NULL(T.SOURCE_MIN_MAIL_DATE, S.SOURCE_MIN_MAIL_DATE)
+                            OR NOT EQUAL_NULL(T.SOURCE_MAX_MAIL_DATE, S.SOURCE_MAX_MAIL_DATE)
+                            OR NOT EQUAL_NULL(T.CAMPAIGN_DISPLAY_NAME, S.CAMPAIGN_DISPLAY_NAME)) THEN UPDATE SET
+                T.SOURCE_MIN_MAIL_DATE = S.SOURCE_MIN_MAIL_DATE
+              , T.SOURCE_MAX_MAIL_DATE = S.SOURCE_MAX_MAIL_DATE
+              , T.CAMPAIGN_DISPLAY_NAME = S.CAMPAIGN_DISPLAY_NAME
+              , T.CAMPAIGN_SEQUENCE = S.CAMPAIGN_SEQUENCE
+              , T.SOURCE_CHANGE_PENDING_FLAG = IFF(T.STATUS = 'NEW', FALSE, TRUE)
+              , T.ROW_VERSION = COALESCE(T.ROW_VERSION, 0) + 1
+              , T.UPDATED_BY = CURRENT_USER()
+              , T.UPDATED_TS = CURRENT_TIMESTAMP()
+            WHEN NOT MATCHED THEN INSERT
+                (CAMPAIGN_ID, SOURCE_CAMPAIGN_IDENTIFICATION_CODE, CAMPAIGN_YEAR, CAMPAIGN_MONTH, REPORTING_MONTH,
+                 CAMPAIGN_SEQUENCE, CAMPAIGN_TYPE, CAMPAIGN_DISPLAY_NAME, SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE,
+                 STATUS, ACTIVE_FLAG, SOURCE_CHANGE_PENDING_FLAG, CURRENT_SOURCE_VERSION_NUMBER,
+                 CURRENT_WORKING_VERSION_NUMBER, ROW_VERSION)
+                VALUES
+                (UUID_STRING(), S.SOURCE_CAMPAIGN_IDENTIFICATION_CODES, S.CAMPAIGN_YEAR, S.CAMPAIGN_MONTH, S.REPORTING_MONTH,
+                 S.CAMPAIGN_SEQUENCE, S.CAMPAIGN_TYPE, S.CAMPAIGN_DISPLAY_NAME, S.SOURCE_MIN_MAIL_DATE, S.SOURCE_MAX_MAIL_DATE,
+                 'NEW', FALSE, FALSE, 1, 1, 1)
+            """,
+            {"m": reporting_month, "t": campaign_type},
+        )
+        rows = session.sql(
+            f"SELECT CAMPAIGN_ID FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE REPORTING_MONTH = ? AND CAMPAIGN_TYPE = ?",
+            params=[reporting_month, campaign_type],
+        ).collect()
+        if not rows:
+            return None
+        campaign_id = str(rows[0][0])
 
-    if before is not None and rows_affected(merge_result, "updated") > 0:
-        after = session.sql(
-            f"SELECT SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE, CAMPAIGN_DISPLAY_NAME "
-            f"FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
-            params=[campaign_id],
-        ).collect()[0].as_dict()
-        _change_event(session, campaign_id, "CAMPAIGN", campaign_id, "ACM_REFRESHED",
-                      {k: v for k, v in before.items() if k != "CAMPAIGN_ID"}, after,
-                      "Automatic -- ACM source data changed on refresh")
+        if before is not None and rows_affected(merge_result, "updated") > 0:
+            after = session.sql(
+                f"SELECT SOURCE_MIN_MAIL_DATE, SOURCE_MAX_MAIL_DATE, CAMPAIGN_DISPLAY_NAME "
+                f"FROM {SCHEMA}.DM_PADM_CAMPAIGN_1 WHERE CAMPAIGN_ID = ?",
+                params=[campaign_id],
+            ).collect()[0].as_dict()
+            _change_event(session, campaign_id, "CAMPAIGN", campaign_id, "ACM_REFRESHED",
+                          {k: v for k, v in before.items() if k != "CAMPAIGN_ID"}, after,
+                          "Automatic -- ACM source data changed on refresh")
     return campaign_id
 
 
